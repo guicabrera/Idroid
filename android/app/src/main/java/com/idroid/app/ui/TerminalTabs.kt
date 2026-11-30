@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -126,6 +127,9 @@ fun TerminalTabs(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit)
         nextId++
     }
 
+    var portsOpen by remember { mutableStateOf(false) }
+    if (portsOpen) MacPortsDialog(device, pairing, onDismiss = { portsOpen = false })
+
     fun addVsCode() {
         tabs += TermTab.VsCode(nextId, "VS Code").also { selected = it.id }
         nextId++
@@ -198,6 +202,11 @@ fun TerminalTabs(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit)
                             text = { Text("VS Code") },
                             leadingIcon = { Icon(Icons.Filled.Code, null) },
                             onClick = { addMenu = false; addVsCode() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Portas do Mac") },
+                            leadingIcon = { Icon(Icons.Filled.Lan, null) },
+                            onClick = { addMenu = false; portsOpen = true },
                         )
                         DropdownMenuItem(
                             text = { Text("New SSH session") },
