@@ -119,15 +119,6 @@ private struct DeviceCard: View {
                                  "cursorarrow.motionlines") { appState.toggleInputShare(device) }
                 }
                 .disabled(!device.online)
-                // Phone Desktop (ADR-0010) goes over adb, not the relay: usable even when the card shows offline.
-                remoteButton({
-                    switch appState.phoneDesktopState {
-                    case .off: return "Desktop (DeX)"
-                    case .starting: return "DeX: abrindo…"
-                    case .running: return "Fechar DeX"
-                    case .stopping: return "DeX: fechando…"
-                    }
-                }(), "macwindow.on.rectangle") { appState.togglePhoneDesktop() }
                 if appState.inputShareDeviceID == device.id && appState.inputShareEnabled {
                     Text(appState.inputShareStatusText)
                         .font(.caption)

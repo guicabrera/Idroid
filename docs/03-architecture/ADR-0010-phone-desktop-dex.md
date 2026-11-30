@@ -6,7 +6,7 @@ tags:
 created: 2026-11-30
 modified: 2026-11-30
 decision_date: 2026-11-30
-status: accepted
+status: rejected
 deciders: [Guilherme Cabrera]
 supersedes:
 superseded_by:
@@ -14,6 +14,8 @@ superseded_by:
 
 # ADR-0010: Phone Desktop (Samsung DeX in a Mac window)
 
+> **Rejected 2026-11-30:** removed from the app — needs developer mode + adb (cable or wireless debugging) on every restart, leaves a preview window on the phone, and a dropped adb connection left that window stuck. Kept as the record of what was tested.
+>
 > **Summary:** The Mac app turns on Android's *simulated secondary display* over adb, which Samsung's desktop (DeX on One UI 9 / Android 17 desktop mode) treats as a connected display, and mirrors it with scrcpy using UHID mouse and keyboard. Closing the window removes the display.
 
 ## Context
@@ -51,3 +53,4 @@ Injected (non-HID) drags crash SystemUI's desktop mode; real input devices don't
 | Date | Status | Notes |
 |------|--------|-------|
 | 2026-11-30 | accepted | v1 in macOS (PhoneDesktopController + scrcpy). |
+| 2026-11-30 | rejected | Removed from the Mac app (needs developer mode/adb; preview window stuck when adb dropped). |

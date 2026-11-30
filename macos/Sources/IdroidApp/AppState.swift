@@ -144,14 +144,6 @@ final class AppState: ObservableObject {
     }
     private let inputShareController = InputShareController()
 
-    // MARK: Phone Desktop (ADR-0010)
-
-    private let phoneDesktopController = PhoneDesktopController()
-    @Published private(set) var phoneDesktopState: PhoneDesktopController.State = .off
-
-    /// Samsung DeX in a Mac window (simulated display + scrcpy); off again when its window closes.
-    func togglePhoneDesktop() { phoneDesktopController.toggle() }
-
     func applyInputShare() {
         inputShareController.configure(
             enabled: inputShareEnabled, deviceID: inputShareDeviceID, edge: inputShareEdge,
@@ -200,8 +192,6 @@ final class AppState: ObservableObject {
         inputShareSpeed = defaults.object(forKey: Keys.inputShareSpeed) as? Double ?? 1.0
         inputShareController.speed = inputShareSpeed
         inputShareController.onMirrorChange = { [weak self] on in self?.isMirroring = on }
-        phoneDesktopController.onStateChange = { [weak self] st in self?.phoneDesktopState = st }
-        phoneDesktopController.onError = { title, text in Self.alert(title, text) }
         inputShareController.onMirrorStopped = {
             Self.alert("Espelhamento encerrado", "O celular parou a captura ou a gravação de tela foi recusada.")
         }
