@@ -6,6 +6,15 @@ struct MenuBarMenu: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.openWindow) private var openWindow
 
+    private var phoneDesktopLabel: String {
+        switch appState.phoneDesktopState {
+        case .off: return "Phone Desktop (DeX)"
+        case .starting(let step): return "Phone Desktop: \(step) (clique para cancelar)"
+        case .running: return "Stop Phone Desktop"
+        case .stopping: return "Phone Desktop: fechando…"
+        }
+    }
+
     var body: some View {
         if appState.pairing == nil {
             Text("Not paired")
@@ -34,6 +43,10 @@ struct MenuBarMenu: View {
 
             Button(appState.isMirroring ? "Stop Phone Mirror" : "Mirror Phone Screen") { appState.toggleMirror() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
+
+            Button(phoneDesktopLabel) { appState.togglePhoneDesktop() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(appState.phoneDesktopState == .stopping)
 
             targetMenu("Send Files") { appState.pickAndSendFiles(to: $0) }
             targetMenu("Send Clipboard") { appState.sendClipboard(to: $0) }
