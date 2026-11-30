@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Phone Desktop (ADR-0010): Samsung DeX in a Mac window, without HDMI or Miracast.
@@ -93,6 +94,7 @@ final class PhoneDesktopController {
                        "--max-fps=60", "--window-title=Phone Desktop (DeX) — ⌘ solta o mouse"]
         var env = ProcessInfo.processInfo.environment
         env["ADB"] = adb
+        if let icon = Self.dockIcon() { env["SCRCPY_ICON_PATH"] = icon }
         p.environment = env
         p.standardOutput = FileHandle.nullDevice
         let errPipe = Pipe()
@@ -135,6 +137,28 @@ final class PhoneDesktopController {
         }
     }
 
+    /// Idroid's icon with a small desktop badge, for scrcpy's window/Dock icon.
+    private static func dockIcon() -> String? {
+        let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("idroid-phone-desktop-icon.png")
+        let size = NSSize(width: 512, height: 512)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSApp.applicationIconImage.draw(in: rect)
+            let badge = NSRect(x: rect.width * 0.56, y: rect.height * 0.04, width: rect.width * 0.40, height: rect.height * 0.40)
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: badge).fill()
+            let config = NSImage.SymbolConfiguration(pointSize: badge.width * 0.5, weight: .semibold)
+                .applying(.init(paletteColors: [NSColor(calibratedRed: 0.42, green: 0.36, blue: 0.95, alpha: 1)]))
+            if let symbol = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+                let s = symbol.size
+                symbol.draw(in: NSRect(x: badge.midX - s.width / 2, y: badge.midY - s.height / 2, width: s.width, height: s.height))
+            }
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return (try? png.write(to: URL(fileURLWithPath: path))) != nil ? path : nil
+    }
+
     // MARK: - adb helpers
 
     struct Failure: LocalizedError {
@@ -155,10 +179,14 @@ final class PhoneDesktopController {
         p.standardOutput = out
         p.standardError = out
         try p.run()
-        let deadline = Date().addingTimeInterval(timeout)
-        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { p.terminate(); throw Failure("\((tool as NSString).lastPathComponent) não respondeu") }
-        return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        // Read while it runs: a big output fills the pipe and would block the tool forever.
+        let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        timer.cancel()
+        if p.terminationReason == .uncaughtSignal { throw Failure("\((tool as NSString).lastPathComponent) não respondeu") }
+        return String(data: data, encoding: .utf8) ?? ""
     }
 
     /// Serials of devices adb can use (USB first: lower latency).
@@ -174,12 +202,23 @@ final class PhoneDesktopController {
     /// A ready device; over USB it also turns on adb over the network (port
     /// 5555) and remembers the address, so later sessions work without the cable.
     nonisolated static func pickDevice(adb: String, address: String?) async throws -> String {
-        if let usb = try devices(adb: adb).first(where: { !$0.contains(":") }) {
-            if let ip = try? run(adb, ["-s", usb, "shell", "ip", "-4", "-o", "addr", "show", "tailscale0"])
+        let all = try devices(adb: adb)
+        if let usb = all.first(where: { !$0.contains(":") }) {
+            if let net = all.first(where: { $0.contains(":") }) {
+                // Network adb already on: just remember it. (`tcpip` restarts adbd,
+                // which drops USB for a few seconds — never do it needlessly.)
+                await MainActor.run { UserDefaults.standard.set(net, forKey: "phoneDesktop.adbAddress") }
+            } else if let ip = try? run(adb, ["-s", usb, "shell", "ip", "-4", "-o", "addr", "show", "tailscale0"])
                 .split(separator: " ").first(where: { $0.contains("/") && $0.contains(".") })?.split(separator: "/").first {
                 _ = try? run(adb, ["-s", usb, "tcpip", "5555"])
                 let addr = "\(ip):5555"
                 await MainActor.run { UserDefaults.standard.set(addr, forKey: "phoneDesktop.adbAddress") }
+                // Wait for USB to come back after adbd's restart, then link the network one too.
+                for _ in 0..<40 {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    if (try? devices(adb: adb))?.contains(usb) == true { break }
+                }
+                _ = try? run(adb, ["connect", addr])
             }
             return usb
         }
@@ -194,7 +233,7 @@ final class PhoneDesktopController {
     /// The overlay display's id once Android has created it.
     nonisolated static func waitForOverlayDisplay(adb: String, serial: String) throws -> Int {
         for _ in 0..<40 {
-            let dump = (try? run(adb, ["-s", serial, "shell", "dumpsys", "display"])) ?? ""
+            let dump = (try? run(adb, ["-s", serial, "shell", "dumpsys display | grep 'type OVERLAY'"])) ?? ""
             for line in dump.split(separator: "\n") where line.contains("mBaseDisplayInfo=DisplayInfo{\"Overlay") || (line.contains("DisplayInfo{") && line.contains("type OVERLAY")) {
                 if let r = line.range(of: "displayId "), let id = Int(line[r.upperBound...].prefix { $0.isNumber }) { return id }
             }
