@@ -9,6 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -185,7 +188,7 @@ private const val HELPER = "\"\$HOME/.idroid/copilot\""
  * prompts and saved history. Talks to the Idroid Bridge plugin through the
  * command tunnel; long-polls so replies show up as they are written.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun CopilotScreen(
     device: PeerDevice,
@@ -207,12 +210,12 @@ fun CopilotScreen(
     // Composing a new chat: show no conversation until the first message creates one
     // (otherwise the Mac's open chat would be adopted).
     var newChat by remember { mutableStateOf(startNew) }
-    var input by remember { mutableStateOf("") }
+    val inputState = androidx.compose.foundation.text.input.rememberTextFieldState()
     val shots = remember { mutableStateListOf<Shot>() }
     var loadingShots by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val pickShots = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_SHOTS)) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    fun addShots(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         loadingShots = true
         scope.launch {
             for (uri in uris) {
@@ -225,7 +228,19 @@ fun CopilotScreen(
             loadingShots = false
         }
     }
-    val files = remember { mutableStateListOf<PickedFile>() }
+    val pickShots = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_SHOTS)) { addShots(it) }
+    /**
+     * Images pasted in the message box (keyboard clipboard, long-press → Paste):
+     * copied right away, since the keyboard's read grant can end with the callback.
+     */
+    fun pastedImages(uris: List<Uri>) = addShots(uris.mapNotNull { uri ->
+        runCatching {
+            val f = java.io.File(context.cacheDir, "pasted-${System.nanoTime()}")
+            context.contentResolver.openInputStream(uri)!!.use { s -> f.outputStream().use { s.copyTo(it) } }
+            Uri.fromFile(f)
+        }.getOrNull()
+    })
+    val files =remember { mutableStateListOf<PickedFile>() }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         for (uri in uris) {
             if (files.size >= MAX_FILES) { error = "Up to $MAX_FILES files per message"; break }
@@ -301,11 +316,11 @@ fun CopilotScreen(
     val busy = chat?.status == "running" || chat?.status == "awaiting_permission" || chat?.status == "starting"
 
     fun send() {
-        val text = input.trim()
+        val text = inputState.text.toString().trim()
         if ((text.isEmpty() && shots.isEmpty() && files.isEmpty()) || sending || loadingShots) return
         val attached = shots.toList()
         val pickedFiles = files.toList()
-        input = ""
+        inputState.edit { replace(0, length, "") }
         shots.clear()
         files.clear()
         sending = true
@@ -348,7 +363,7 @@ fun CopilotScreen(
             uploadStatus = null
             if (failure != null) {
                 error = failure.message ?: "Upload failed"
-                input = text; shots.addAll(0, attached); files.addAll(0, pickedFiles)
+                inputState.edit { replace(0, length, text) }; shots.addAll(0, attached); files.addAll(0, pickedFiles)
                 sending = false
                 return@launch
             }
@@ -366,7 +381,7 @@ fun CopilotScreen(
                     runCatching { json.decodeFromString<Map<String, String>>(r.jsonLine())["session"] }
                         .getOrNull()?.let { newChat = false; if (it != sessionId) sessionId = it else reload++ }
                 }
-                .onFailure { error = it.message; input = text; shots.addAll(0, attached); files.addAll(0, pickedFiles) }
+                .onFailure { error = it.message; inputState.edit { replace(0, length, text) }; shots.addAll(0, attached); files.addAll(0, pickedFiles) }
             sending = false
         }
     }
@@ -578,19 +593,39 @@ fun CopilotScreen(
                     onClick = { pickFiles.launch(arrayOf("*/*")) },
                     enabled = !sending && files.size < MAX_FILES,
                 ) { Icon(Icons.Filled.AttachFile, "Attach file") }
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Message Copilot…") },
-                    maxLines = 5,
+                // State-based field: the only kind that takes pasted images (contentReceiver).
+                val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                androidx.compose.foundation.text.BasicTextField(
+                    state = inputState,
+                    modifier = Modifier.weight(1f).contentReceiver { content ->
+                        if (!content.hasMediaType(androidx.compose.foundation.content.MediaType.Image)) return@contentReceiver content
+                        val uris = mutableListOf<Uri>()
+                        val rest = content.consume { item -> item.uri?.let { uris += it; true } ?: false }
+                        pastedImages(uris)
+                        rest
+                    },
+                    lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    interactionSource = interaction,
+                    decorator = { inner ->
+                        androidx.compose.material3.OutlinedTextFieldDefaults.DecorationBox(
+                            value = inputState.text.toString(),
+                            innerTextField = inner,
+                            enabled = true,
+                            singleLine = false,
+                            visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+                            interactionSource = interaction,
+                            placeholder = { Text("Message Copilot… (paste images too)") },
+                        )
+                    },
                 )
                 if (busy) {
                     IconButton(onClick = { scope.launch { runCatching { post("/cancel", "session" to chat?.id) } } }) {
                         Icon(Icons.Filled.Stop, "Stop")
                     }
                 }
-                IconButton(onClick = ::send, enabled = (input.isNotBlank() || shots.isNotEmpty() || files.isNotEmpty()) && !sending && !loadingShots) {
+                IconButton(onClick = ::send, enabled = (inputState.text.isNotBlank() || shots.isNotEmpty() || files.isNotEmpty()) && !sending && !loadingShots) {
                     if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.AutoMirrored.Filled.Send, "Send")
                 }
