@@ -165,7 +165,12 @@ module.exports = class IdroidBridge extends Plugin {
       const images = (Array.isArray(body.images) ? body.images : [])
         .filter((i) => i && typeof i.data === "string" && /^image\//.test(String(i.mimeType)))
         .map((i) => ({ type: "image", mimeType: i.mimeType, data: i.data }));
-      if (!text && !images.length) return this.json(res, 400, { error: "empty message" });
+      // Files the phone uploaded with /upload: vault paths, attached like the
+      // Copilot "+" context button (the agent reads them from the vault).
+      const notes = (Array.isArray(body.files) ? body.files : [])
+        .map((p) => this.app.vault.getAbstractFileByPath(String(p)))
+        .filter((f) => f && f.extension !== undefined);
+      if (!text && !images.length && !notes.length) return this.json(res, 400, { error: "empty message" });
       let id = body.session;
       if (!id) {
         // A new chat from the phone; Copilot shows it on the Mac too. Existing
@@ -180,9 +185,34 @@ module.exports = class IdroidBridge extends Plugin {
       }
       const ui = m.getChatUIState(id);
       if (!ui) return this.json(res, 404, { error: "conversation not found" });
-      ui.sendMessage(text, { notes: [], urls: [], webTabs: [] }, images.length ? images : undefined);
+      ui.sendMessage(text || "(see the attached files)", { notes, urls: [], webTabs: [] }, images.length ? images : undefined);
       this.watch();
       return this.json(res, 200, { session: id });
+    }
+    if (req.method === "POST" && url.pathname === "/upload") {
+      // A file from the phone, in base64 chunks (the command tunnel passes the
+      // body as an argument, ~1 MB max): {upload, name, index, data, last}.
+      // Saved under copilot/phone-uploads/<date>/; the last chunk returns its path.
+      const upload = String(body.upload || "");
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(upload)) return this.json(res, 400, { error: "bad upload id" });
+      const tmp = path.join(os.tmpdir(), "idroid-upload-" + upload);
+      const index = Number(body.index) || 0;
+      const chunk = Buffer.from(String(body.data || ""), "base64");
+      if (index === 0) fs.writeFileSync(tmp, chunk); else fs.appendFileSync(tmp, chunk);
+      if (!body.last) return this.json(res, 200, { received: index });
+      const safe = String(body.name || "file").replace(/[\\/:*?"<>|#^[\]]/g, "_").replace(/^\.+/, "").slice(-120) || "file";
+      const day = new Date().toISOString().slice(0, 10);
+      const dir = `copilot/phone-uploads/${day}`;
+      if (!this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir).catch(() => {});
+      let target = `${dir}/${safe}`;
+      for (let n = 2; this.app.vault.getAbstractFileByPath(target); n++) {
+        const dot = safe.lastIndexOf(".");
+        target = `${dir}/${dot > 0 ? safe.slice(0, dot) : safe} ${n}${dot > 0 ? safe.slice(dot) : ""}`;
+      }
+      const bytes = fs.readFileSync(tmp);
+      fs.rmSync(tmp, { force: true });
+      await this.app.vault.createBinary(target, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      return this.json(res, 200, { path: target, size: bytes.length });
     }
     if (req.method === "POST" && url.pathname === "/permission") {
       const s = m.getSession(body.session);

@@ -130,6 +130,18 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(30.dp))
                         Text("Idroid", fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val version = androidx.compose.runtime.remember {
+                            runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
+                        }
+                        version?.let {
+                            Text(
+                                "v$it",
+                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
                     }
                 },
                 actions = {

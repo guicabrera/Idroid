@@ -12,6 +12,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material3.AssistChip
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.RadioButton
@@ -138,6 +141,38 @@ private fun loadShot(context: android.content.Context, uri: Uri, budget: Int): S
     }
 }
 
+/** A file to attach (PDF, doc, anything): uploaded to the vault when the message is sent. */
+private class PickedFile(val uri: Uri, val name: String, val size: Long)
+
+/** Reads up to [max] bytes (fewer only at the end of the stream). */
+private fun java.io.InputStream.readChunk(max: Int): ByteArray {
+    val out = ByteArray(max)
+    var n = 0
+    while (n < max) {
+        val r = read(out, n, max - n)
+        if (r < 0) break
+        n += r
+    }
+    return if (n == max) out else out.copyOf(n)
+}
+
+private const val MAX_FILES = 5
+private const val MAX_FILE_BYTES = 50L * 1024 * 1024
+/** Raw bytes per /upload call: ~600 KB of base64, under the ~1 MB argument cap. */
+private const val UPLOAD_CHUNK = 450 * 1024
+
+private fun describeFile(context: android.content.Context, uri: Uri): PickedFile {
+    var name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    var size = -1L
+    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            c.getString(0)?.let { name = it }
+            if (!c.isNull(1)) size = c.getLong(1)
+        }
+    }
+    return PickedFile(uri, name, size)
+}
+
 /** Ids from the bridge go on a command line only if they look like ids. */
 private val BRIDGE_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
 
@@ -190,6 +225,17 @@ fun CopilotScreen(
             loadingShots = false
         }
     }
+    val files = remember { mutableStateListOf<PickedFile>() }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        for (uri in uris) {
+            if (files.size >= MAX_FILES) { error = "Up to $MAX_FILES files per message"; break }
+            val f = runCatching { describeFile(context, uri) }.getOrNull()
+            if (f == null) { error = "Couldn't read that file"; continue }
+            if (f.size > MAX_FILE_BYTES) { error = "${f.name} is over 50 MB"; continue }
+            files += f
+        }
+    }
+    var uploadStatus by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
@@ -256,13 +302,58 @@ fun CopilotScreen(
 
     fun send() {
         val text = input.trim()
-        if ((text.isEmpty() && shots.isEmpty()) || sending || loadingShots) return
+        if ((text.isEmpty() && shots.isEmpty() && files.isEmpty()) || sending || loadingShots) return
         val attached = shots.toList()
+        val pickedFiles = files.toList()
         input = ""
         shots.clear()
+        files.clear()
         sending = true
         scope.launch {
+            // Files first: each goes to the vault in chunks, then rides along as context.
+            val uploaded = mutableListOf<String>()
+            val failure = runCatching {
+                for ((n, f) in pickedFiles.withIndex()) {
+                    val id = java.util.UUID.randomUUID().toString().replace("-", "")
+                    val stream = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(f.uri) }
+                        ?: throw IllegalStateException("Couldn't open ${f.name}")
+                    stream.use { s ->
+                        val buf = ByteArray(UPLOAD_CHUNK)
+                        var index = 0
+                        var sent = 0L
+                        var pending = withContext(Dispatchers.IO) { s.readChunk(buf.size) }
+                        while (true) {
+                            val next = if (pending.size < buf.size) ByteArray(0) else withContext(Dispatchers.IO) { s.readChunk(buf.size) }
+                            val last = next.isEmpty()
+                            sent += pending.size
+                            uploadStatus = "Uploading ${f.name} (${n + 1}/${pickedFiles.size})" +
+                                if (f.size > 0) " ${(sent * 100 / f.size).coerceAtMost(100)}%" else ""
+                            val r = call("POST", "/upload", buildJsonObject {
+                                put("upload", id); put("name", f.name); put("index", index); put("last", last)
+                                put("data", Base64.encodeToString(pending, Base64.NO_WRAP))
+                            }.toString())
+                            if (last) {
+                                val path = json.decodeFromString<Map<String, kotlinx.serialization.json.JsonElement>>(r.jsonLine())["path"]
+                                    ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                                    ?: throw IllegalStateException("Upload of ${f.name} failed: ${r.take(200)}")
+                                uploaded += path
+                                break
+                            }
+                            pending = next
+                            index++
+                        }
+                    }
+                }
+            }.exceptionOrNull()
+            uploadStatus = null
+            if (failure != null) {
+                error = failure.message ?: "Upload failed"
+                input = text; shots.addAll(0, attached); files.addAll(0, pickedFiles)
+                sending = false
+                return@launch
+            }
             val body = buildJsonObject {
+                if (uploaded.isNotEmpty()) putJsonArray("files") { uploaded.forEach { add(it) } }
                 sessionId?.let { put("session", it) }
                 put("text", text)
                 project?.let { put("project", it) }
@@ -275,7 +366,7 @@ fun CopilotScreen(
                     runCatching { json.decodeFromString<Map<String, String>>(r.jsonLine())["session"] }
                         .getOrNull()?.let { newChat = false; if (it != sessionId) sessionId = it else reload++ }
                 }
-                .onFailure { error = it.message; input = text; shots.addAll(0, attached) }
+                .onFailure { error = it.message; input = text; shots.addAll(0, attached); files.addAll(0, pickedFiles) }
             sending = false
         }
     }
@@ -462,11 +553,31 @@ fun CopilotScreen(
                 }
                 if (loadingShots) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
+            if (files.isNotEmpty()) Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                files.forEach { f ->
+                    AssistChip(
+                        onClick = { files.remove(f) },
+                        label = { Text(f.name, maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Filled.Description, null, Modifier.size(16.dp)) },
+                        trailingIcon = { Icon(Icons.Filled.Close, "Remove file", Modifier.size(14.dp)) },
+                    )
+                }
+            }
+            uploadStatus?.let {
+                Text(it, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = { pickShots.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    enabled = !loadingShots && shots.size < MAX_SHOTS,
+                    enabled = !sending && !loadingShots && shots.size < MAX_SHOTS,
                 ) { Icon(Icons.Filled.AddPhotoAlternate, "Attach screenshot") }
+                IconButton(
+                    onClick = { pickFiles.launch(arrayOf("*/*")) },
+                    enabled = !sending && files.size < MAX_FILES,
+                ) { Icon(Icons.Filled.AttachFile, "Attach file") }
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
@@ -479,7 +590,7 @@ fun CopilotScreen(
                         Icon(Icons.Filled.Stop, "Stop")
                     }
                 }
-                IconButton(onClick = ::send, enabled = (input.isNotBlank() || shots.isNotEmpty()) && !sending && !loadingShots) {
+                IconButton(onClick = ::send, enabled = (input.isNotBlank() || shots.isNotEmpty() || files.isNotEmpty()) && !sending && !loadingShots) {
                     if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.AutoMirrored.Filled.Send, "Send")
                 }
