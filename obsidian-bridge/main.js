@@ -472,5 +472,32 @@ function summarize(m) {
     status: p.status || "",
     detail: clip(p.input ? (p.input.command || p.input.file_path || p.input.pattern || p.input.path || JSON.stringify(p.input)) : "", 160),
   }));
-  return { id: m.id, sender: m.sender, text: m.sender === "user" ? String(m.message || "") : text, tools, error: !!m.isErrorMessage };
+  // What the phone attached, so its bubble shows it: small JPEG thumbnails of
+  // the images and the names of attached files.
+  const images = (Array.isArray(m.content) ? m.content : [])
+    .map((c) => c && c.type === "image_url" && c.image_url && c.image_url.url)
+    .filter((u) => typeof u === "string" && u.startsWith("data:image/"))
+    .map(thumbnail).filter(Boolean);
+  const files = ((m.context && m.context.notes) || []).map((n) => n && n.path).filter(Boolean);
+  return { id: m.id, sender: m.sender, text: m.sender === "user" ? String(m.message || "") : text, tools, error: !!m.isErrorMessage, images, files };
+}
+
+const thumbs = new Map();
+/** data: URL → base64 JPEG, longest side 320 px (cached: /state runs every few seconds). */
+function thumbnail(url) {
+  const key = url.length + ":" + url.slice(-64);
+  if (thumbs.has(key)) return thumbs.get(key);
+  let out = null;
+  try {
+    const { nativeImage } = require("electron");
+    let img = nativeImage.createFromDataURL(url);
+    const { width, height } = img.getSize();
+    if (width > 0) {
+      if (Math.max(width, height) > 320) img = img.resize(width >= height ? { width: 320 } : { height: 320 });
+      out = img.toJPEG(70).toString("base64");
+    }
+  } catch (_) { /* no thumbnail; the phone shows a placeholder */ }
+  if (thumbs.size > 200) thumbs.clear();
+  thumbs.set(key, out);
+  return out;
 }

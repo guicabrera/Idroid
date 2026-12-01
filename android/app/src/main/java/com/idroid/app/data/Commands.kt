@@ -93,7 +93,7 @@ data class CopilotQuestion(
 data class CopilotQuestionOption(val label: String, val description: String = "")
 
 @Serializable
-data class CopilotMessage(val id: String, val sender: String, val text: String = "", val tools: List<CopilotTool> = emptyList(), val error: Boolean = false)
+data class CopilotMessage(val id: String, val sender: String, val text: String = "", val tools: List<CopilotTool> = emptyList(), val error: Boolean = false, val images: List<String?> = emptyList(), val files: List<String> = emptyList())
 
 @Serializable
 data class CopilotTool(val title: String, val status: String = "", val detail: String = "")

@@ -214,6 +214,7 @@ fun CopilotScreen(
     var newChat by remember { mutableStateOf(startNew) }
     val inputState = androidx.compose.foundation.text.input.rememberTextFieldState()
     val shots = remember { mutableStateListOf<Shot>() }
+    val files = remember { mutableStateListOf<PickedFile>() }
     var loadingShots by remember { mutableStateOf(false) }
     val context = LocalContext.current
     fun addShots(uris: List<Uri>) {
@@ -223,9 +224,19 @@ fun CopilotScreen(
             for (uri in uris) {
                 if (shots.size >= MAX_SHOTS) { error = "Up to $MAX_SHOTS images per message"; break }
                 val budget = MAX_SHOTS_BASE64 - shots.sumOf { it.base64.length }
-                val shot = withContext(Dispatchers.IO) { runCatching { loadShot(context, uri, budget) }.getOrNull() }
-                if (shot == null) { error = "Couldn't attach that image (unreadable or too big)"; break }
-                shots += shot
+                val result = withContext(Dispatchers.IO) { runCatching { loadShot(context, uri, budget) } }
+                val shot = result.getOrNull()
+                if (shot != null) { shots += shot; continue }
+                // Couldn't shrink it into an inline image (format, size, budget):
+                // send the original as a file instead; the agent reads it from the vault.
+                android.util.Log.w("CopilotScreen", "inline image failed for $uri", result.exceptionOrNull())
+                val f = runCatching { describeFile(context, uri) }.getOrNull()
+                if (f == null || files.size >= MAX_FILES) {
+                    error = "Couldn't attach that image: " + (result.exceptionOrNull()?.message ?: "unreadable")
+                    break
+                }
+                val type = context.contentResolver.getType(uri) ?: "image/png"
+                files += if (f.name.contains('.')) f else PickedFile(f.uri, "image.${type.substringAfter('/')}", f.size)
             }
             loadingShots = false
         }
@@ -242,7 +253,6 @@ fun CopilotScreen(
             Uri.fromFile(f)
         }.getOrNull()
     })
-    val files =remember { mutableStateListOf<PickedFile>() }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         for (uri in uris) {
             if (files.size >= MAX_FILES) { error = "Up to $MAX_FILES files per message"; break }
@@ -660,6 +670,23 @@ private fun MessageBubble(m: CopilotMessage) {
                     fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (m.images.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                m.images.forEach { b64 ->
+                    val bmp = remember(b64) {
+                        b64?.let { runCatching { Base64.decode(it, Base64.DEFAULT).let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) } }.getOrNull() }
+                    }
+                    if (bmp != null) Image(bmp.asImageBitmap(), "Attached image", Modifier.size(120.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                    else Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.AddPhotoAlternate, "Image")
+                    }
+                }
+            }
+            m.files.forEach { path ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Filled.AttachFile, null, Modifier.size(14.dp))
+                    Text(path.substringAfterLast('/'), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
             }
             if (m.text.isNotBlank()) SelectionContainer { Text(m.text, style = MaterialTheme.typography.bodyMedium) }
         }
