@@ -121,7 +121,9 @@ private const val MAX_SHOTS = 3
 private fun loadShot(context: android.content.Context, uri: Uri, budget: Int): Shot? {
     val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+    // Bounds-only decoding always returns null: check the size it filled in instead.
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_SHOT_SIDE) sample *= 2
     val raw = resolver.openInputStream(uri)?.use {
