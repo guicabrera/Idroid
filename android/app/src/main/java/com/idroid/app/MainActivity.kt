@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
@@ -46,6 +47,9 @@ class MainActivity : ComponentActivity() {
     /** The Mac whose terminal is open (TerminalScreen, ADR-0005). */
     private var terminalDevice by mutableStateOf<PeerDevice?>(null)
 
+    /** Every Mac with tabs open; each keeps its sessions while another one is shown. */
+    private val openTerminals = mutableStateListOf<PeerDevice>()
+
     /** Tabs sent to the background with Home: still running, Home shown on top. */
     private var terminalMinimized by mutableStateOf(false)
 
@@ -73,14 +77,20 @@ class MainActivity : ComponentActivity() {
                 val tabsShown = pairing != null && terminal != null && !addingDevice && !terminalMinimized
                 Box(Modifier.fillMaxSize()) {
                 // Kept composed while minimized so terminals, SSH, Copilot and VS Code keep their sessions.
-                if (pairing != null && terminal != null) key(terminal.id) {
-                    Box(Modifier.fillMaxSize().zIndex(if (tabsShown) 1f else 0f).graphicsLayer { alpha = if (tabsShown) 1f else 0f }) {
-                        com.idroid.app.ui.TerminalTabs(
-                            device = terminal, pairing = pairing,
-                            onBack = { terminalDevice = null; terminalMinimized = false },
-                            onHome = { terminalMinimized = true },
-                            visible = tabsShown,
-                        )
+                if (pairing != null) openTerminals.forEach { mac ->
+                    key(mac.id) {
+                        val shown = tabsShown && mac.id == terminal?.id
+                        Box(Modifier.fillMaxSize().zIndex(if (shown) 1f else 0f).graphicsLayer { alpha = if (shown) 1f else 0f }) {
+                            com.idroid.app.ui.TerminalTabs(
+                                device = mac, pairing = pairing,
+                                onBack = {
+                                    openTerminals.removeAll { it.id == mac.id }
+                                    if (terminalDevice?.id == mac.id) { terminalDevice = null; terminalMinimized = false }
+                                },
+                                onHome = { terminalMinimized = true },
+                                visible = shown,
+                            )
+                        }
                     }
                 }
                 if (!tabsShown) Box(Modifier.fillMaxSize().zIndex(1f)) {
@@ -118,7 +128,10 @@ class MainActivity : ComponentActivity() {
                         onAddDevice = { addingDevice = true },
                         onRemoveDevice = viewModel::removeDevice,
                         onBrowseDevice = { browsingDevice = it },
-                        onOpenTerminal = { terminalDevice = it; terminalMinimized = false },
+                        onOpenTerminal = { mac ->
+                            if (openTerminals.none { it.id == mac.id }) openTerminals += mac
+                            terminalDevice = mac; terminalMinimized = false
+                        },
                         onLeave = { viewModel.leave { stopService(Intent(this@MainActivity, RelaySyncService::class.java)) } },
                         onDismissMessages = viewModel::dismissMessages,
                     )
