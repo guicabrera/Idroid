@@ -508,6 +508,17 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		return nil
 	})
+	// Clients keep the socket alive with their own pings (OkHttp every 20s)
+	// and the relay never pings, so without this the deadline above was
+	// absolute and every connection died after 60s.
+	conn.SetPingHandler(func(data string) error {
+		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		err := conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(5*time.Second))
+		if err == websocket.ErrCloseSent {
+			return nil
+		}
+		return err
+	})
 
 	// This connection only carries server->client pushes; drain and discard
 	// anything the client sends (including pings/pongs) until it closes.
