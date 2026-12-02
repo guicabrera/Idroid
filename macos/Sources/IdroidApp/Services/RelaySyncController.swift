@@ -53,12 +53,31 @@ final class RelaySyncController {
         }
     }
 
+    /// A ping that errors, or gets no pong within 10s, means the socket is
+    /// dead or wedged (seen behind podman's port forwarder, where neither
+    /// receive nor sendPing ever completes): drop it and open a new one.
     private func ping() {
         guard let current = task else { return }
+        var answered = false
         current.sendPing { [weak self] error in
-            guard let self, current === self.task else { return }
-            self.setConnected(error == nil)
+            DispatchQueue.main.async {
+                answered = true
+                guard let self, current === self.task else { return }
+                self.setConnected(error == nil)
+                if error != nil { self.restart(current) }
+            }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, !answered, current === self.task else { return }
+            self.setConnected(false)
+            self.restart(current)
+        }
+    }
+
+    private func restart(_ current: URLSessionWebSocketTask) {
+        guard current === task else { return }
+        current.cancel(with: .goingAway, reason: nil)
+        scheduleReconnect()
     }
 
     private func listen(_ current: URLSessionWebSocketTask) {

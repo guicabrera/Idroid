@@ -520,6 +520,29 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 
+	// Ping from our side too: a half-open client (phone lost its network,
+	// socket wedged in a port forwarder) fails the write or never pongs, and
+	// the read deadline then drops it, so presence stays truthful.
+	log.Printf("ws connect %s", device.ID)
+	defer log.Printf("ws disconnect %s", device.ID)
+	stopPing := make(chan struct{})
+	defer close(stopPing)
+	go func() {
+		t := time.NewTicker(25 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopPing:
+				return
+			case <-t.C:
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+	}()
+
 	// This connection only carries server->client pushes; drain and discard
 	// anything the client sends (including pings/pongs) until it closes.
 	for {
