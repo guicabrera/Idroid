@@ -150,7 +150,19 @@ enum RelayHost {
         await progress("Iniciando o relay…")
         let domain = "gui/\(getuid())"
         _ = try? run("/bin/launchctl", ["bootout", "\(domain)/\(label)"])
-        try run("/bin/launchctl", ["bootstrap", domain, plistURL.path])
+        // bootout returns before the job is gone; bootstrap meanwhile fails
+        // with "5: Input/output error", so retry for a few seconds.
+        var attempt = 0
+        while true {
+            do {
+                try run("/bin/launchctl", ["bootstrap", domain, plistURL.path])
+                break
+            } catch {
+                attempt += 1
+                if attempt >= 10 { throw error }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
 
         await progress("Esperando o relay responder…")
         for _ in 0..<20 {
