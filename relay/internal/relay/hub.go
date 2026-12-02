@@ -36,24 +36,37 @@ func newHub() *hub {
 	return &hub{conns: make(map[string]map[*websocket.Conn]struct{})}
 }
 
-func (h *hub) add(deviceID string, conn *websocket.Conn) {
+// add registers a connection and reports whether the device just came
+// online (it had no live connection before).
+func (h *hub) add(deviceID string, conn *websocket.Conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	cameOnline := len(h.conns[deviceID]) == 0
 	if h.conns[deviceID] == nil {
 		h.conns[deviceID] = make(map[*websocket.Conn]struct{})
 	}
 	h.conns[deviceID][conn] = struct{}{}
+	return cameOnline
 }
 
-func (h *hub) remove(deviceID string, conn *websocket.Conn) {
+// remove drops a connection and reports whether the device just went
+// offline (that was its last live connection).
+func (h *hub) remove(deviceID string, conn *websocket.Conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if set, ok := h.conns[deviceID]; ok {
-		delete(set, conn)
-		if len(set) == 0 {
-			delete(h.conns, deviceID)
-		}
+	set, ok := h.conns[deviceID]
+	if !ok {
+		return false
 	}
+	if _, had := set[conn]; !had {
+		return false
+	}
+	delete(set, conn)
+	if len(set) == 0 {
+		delete(h.conns, deviceID)
+		return true
+	}
+	return false
 }
 
 // IsOnline reports whether the device currently holds a websocket open.

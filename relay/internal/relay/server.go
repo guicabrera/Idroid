@@ -240,6 +240,14 @@ func (s *Server) notifyGroupChanged(groupID string) {
 	s.hub.NotifyDevicesChanged(ids)
 }
 
+// notifyPresenceChanged re-reads the device so a group merged while its
+// websocket was open is honored.
+func (s *Server) notifyPresenceChanged(deviceID string) {
+	if d, ok := s.devices.Get(deviceID); ok {
+		s.notifyGroupChanged(d.GroupID)
+	}
+}
+
 type pairStatusResponse struct {
 	Claimed bool      `json:"claimed"`
 	Peer    *pairPeer `json:"peer,omitempty"`
@@ -482,10 +490,17 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		log.Printf("websocket upgrade for device %s: %v", device.ID, err)
 		return
 	}
-	s.hub.add(device.ID, conn)
+	// Presence lives only in the hub, so peers holding a GET /devices
+	// snapshot must be told when it flips or they'd show a stale
+	// online/offline dot until something else made them refetch.
+	if s.hub.add(device.ID, conn) {
+		s.notifyPresenceChanged(device.ID)
+	}
 	defer func() {
-		s.hub.remove(device.ID, conn)
 		conn.Close()
+		if s.hub.remove(device.ID, conn) {
+			s.notifyPresenceChanged(device.ID)
+		}
 	}()
 
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
