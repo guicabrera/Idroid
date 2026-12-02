@@ -28,6 +28,7 @@ import com.idroid.app.data.buildIncomingClip
 import com.idroid.app.data.sha256
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -54,6 +55,7 @@ class RelaySyncService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
     private var webSocket: WebSocket? = null
+    private var watchdog: Job? = null
 
     private val app get() = application as IdroidApplication
 
@@ -78,8 +80,10 @@ class RelaySyncService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        // Repeated starts shouldn't tear down a healthy connection.
-        if (webSocket == null) connect()
+        // Repeated starts shouldn't tear down a healthy connection, but a
+        // socket that never opened (or died without a callback) gets replaced.
+        if (webSocket == null || !app.relayConnected.value) connect()
+        startWatchdog()
         return START_STICKY
     }
 
@@ -104,6 +108,7 @@ class RelaySyncService : Service() {
 
     override fun onBind(intent: Intent?) = null
 
+    @Synchronized
     private fun connect() {
         val pairing = app.pairingRepository.load()
         if (pairing == null) {
@@ -148,6 +153,25 @@ class RelaySyncService : Service() {
                 }
             },
         )
+    }
+
+    /**
+     * OkHttp can leave a socket that never reports onOpen/onFailure (seen
+     * after the relay container was recreated behind podman's port
+     * forwarder), and onFailure/onClosed are the only reconnect triggers.
+     * Every [WATCHDOG_INTERVAL_MS], if we're still not connected, start over.
+     */
+    private fun startWatchdog() {
+        if (watchdog?.isActive == true) return
+        watchdog = serviceScope.launch {
+            while (true) {
+                delay(WATCHDOG_INTERVAL_MS)
+                if (!app.relayConnected.value) {
+                    Log.w(TAG, "still offline after ${WATCHDOG_INTERVAL_MS / 1000}s, reconnecting")
+                    connect()
+                }
+            }
+        }
     }
 
     private fun scheduleReconnect() {
@@ -263,6 +287,7 @@ class RelaySyncService : Service() {
         private const val NOTIFICATION_ID_SYNC = 1
         private const val NOTIFICATION_ID_INCOMING = 2
         private const val RECONNECT_DELAY_MS = 5_000L
+        private const val WATCHDOG_INTERVAL_MS = 30_000L
         private const val RESTART_DELAY_MS = 3_000L
         private const val RESTART_REQUEST_CODE = 3
 
