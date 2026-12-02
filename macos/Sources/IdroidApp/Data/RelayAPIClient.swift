@@ -312,6 +312,16 @@ final class RelayAPIClient {
         return request
     }
 
+    /// Ordered failover list (ADR-0012); empty on relays without one.
+    func listRelays(_ config: PairingConfig) async throws -> [String] {
+        let base = config.relayBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var request = URLRequest(url: URL(string: base + "/relays")!)
+        request.setValue("Bearer \(config.deviceToken)", forHTTPHeaderField: "Authorization")
+        let data = try await execute(request)
+        struct Response: Decodable { let relays: [String] }
+        return try JSONDecoder().decode(Response.self, from: data).relays
+    }
+
     func openWebSocket(_ config: PairingConfig) -> URLSessionWebSocketTask {
         let wsURL = Self.toWebSocketURL(config.relayBaseURL) + "/ws?token=" + config.deviceToken
         return session.webSocketTask(with: URLRequest(url: URL(string: wsURL)!))

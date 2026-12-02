@@ -30,6 +30,7 @@ type replicaStatus struct {
 	lastSync  time.Time
 	primaryUp bool
 	lastError string
+	relays    []string
 }
 
 func (rs *replicaStatus) set(ok bool, err error) {
@@ -106,6 +107,14 @@ type relaysResponse struct {
 // the relay they already know.
 func (s *Server) handleRelays(w http.ResponseWriter, r *http.Request) {
 	relays := s.cfg.Relays
+	if s.cfg.IsReplica() {
+		// The list lives on the primary; serve the last synced copy.
+		s.replica.mu.Lock()
+		if len(s.replica.relays) > 0 {
+			relays = s.replica.relays
+		}
+		s.replica.mu.Unlock()
+	}
 	if relays == nil {
 		relays = []string{}
 	}
@@ -116,6 +125,7 @@ func (s *Server) handleRelays(w http.ResponseWriter, r *http.Request) {
 
 type replicaSnapshot struct {
 	Devices []Device `json:"devices"`
+	Relays  []string `json:"relays"`
 }
 
 func (s *Server) handleAdminReplica(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +136,7 @@ func (s *Server) handleAdminReplica(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this relay is a replica", http.StatusConflict)
 		return
 	}
-	writeJSON(w, http.StatusOK, replicaSnapshot{Devices: s.devices.Snapshot()})
+	writeJSON(w, http.StatusOK, replicaSnapshot{Devices: s.devices.Snapshot(), Relays: s.cfg.Relays})
 }
 
 // --- POST /admin/items (primary) ------------------------------------------------
@@ -235,6 +245,11 @@ func (s *Server) syncFromPrimary(ctx context.Context, client *http.Client) error
 	var snap replicaSnapshot
 	if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
 		return fmt.Errorf("decode snapshot: %w", err)
+	}
+	if len(snap.Relays) > 0 {
+		s.replica.mu.Lock()
+		s.replica.relays = snap.Relays
+		s.replica.mu.Unlock()
 	}
 	changed, err := s.devices.Replace(snap.Devices)
 	if err != nil {

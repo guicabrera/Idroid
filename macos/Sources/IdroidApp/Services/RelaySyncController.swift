@@ -11,6 +11,8 @@ final class RelaySyncController {
     var onDevicesChanged: (() -> Void)?
     /// Another device is browsing this Mac's shared folders (ADR-0004).
     var onFSRequest: ((NotifyEvent) -> Void)?
+    /// A replica relay says the primary is back (ADR-0012).
+    var onUsePrimary: (() -> Void)?
     /// Called on the main queue whenever the connection goes up or down.
     var onConnectionChange: ((Bool) -> Void)?
 
@@ -104,6 +106,7 @@ final class RelaySyncController {
             case "new_item": self.onNewItem?()
             case "devices_changed": self.onDevicesChanged?()
             case "fs_request": self.onFSRequest?(event)
+            case "use_primary": self.onUsePrimary?()
             default: break
             }
         }

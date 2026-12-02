@@ -8,6 +8,9 @@ import Security
 struct PairingConfig: Codable, Equatable {
     var relayBaseURL: String
     var deviceToken: String
+    /// Ordered failover list from GET /relays, primary first (ADR-0012).
+    /// Nil/empty: only `relayBaseURL`.
+    var relays: [String]? = nil
 }
 
 /// Persists `PairingConfig` in the macOS Keychain, mirroring the Android

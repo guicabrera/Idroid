@@ -114,7 +114,7 @@ private struct AccountSettings: View {
         Form {
             if let pairing = appState.pairing {
                 LabeledContent("This Mac", value: appState.thisDeviceName)
-                LabeledContent("Relay", value: pairing.relayBaseURL)
+                LabeledContent("Relay", value: pairing.relayBaseURL + (appState.isOnFallbackRelay ? " (reserva)" : ""))
                 LabeledContent("Status", value: appState.isConnected ? "Connected" : "Offline")
                 LabeledContent("Paired devices", value: "\(appState.devices.count)")
                 Section {

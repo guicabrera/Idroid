@@ -33,6 +33,27 @@ enum RelayHost {
         case running(address: String, healthy: Bool)
     }
 
+    /// ADR-0012: the primary owns pairings and lists the backups; a replica
+    /// copies them from the primary (needs its admin secret).
+    enum Role: Equatable {
+        case primary(backups: [String])
+        case replica(primaryURL: String, adminSecret: String)
+    }
+
+    /// Role written in the installed plist (primary when absent).
+    static var installedRole: Role? {
+        guard let env = installedEnvironment else { return nil }
+        if env["IDROID_ROLE"] == "replica" {
+            return .replica(primaryURL: env["IDROID_PRIMARY_URL"] ?? "", adminSecret: env["IDROID_ADMIN_SECRET"] ?? "")
+        }
+        let own = env["IDROID_LISTEN_ADDR"].map { "http://\($0)" }
+        let backups = (env["IDROID_RELAYS"] ?? "").split(separator: ",").map(String.init).filter { $0 != own }
+        return .primary(backups: backups)
+    }
+
+    /// Shown on the primary so it can be pasted into a replica's settings.
+    static var installedAdminSecret: String? { installedEnvironment?["IDROID_ADMIN_SECRET"] }
+
     struct Failure: LocalizedError {
         let errorDescription: String?
         init(_ text: String) { errorDescription = text }
@@ -69,7 +90,7 @@ enum RelayHost {
     /// Installs and starts the agent. `progress` gets each step for the UI.
     /// Reuses the admin secret of an existing plist so nothing changes for
     /// scripts that mint tokens with it.
-    static func enable(progress: @escaping @MainActor (String) -> Void) async throws -> String {
+    static func enable(role: Role = .primary(backups: []), progress: @escaping @MainActor (String) -> Void) async throws -> String {
         guard FileManager.default.isExecutableFile(atPath: helperPath) else {
             throw Failure("O binário do relay não está em \(helperPath). Instale o app com scripts/bundle.sh --install.")
         }
@@ -84,8 +105,24 @@ enum RelayHost {
         }
 
         await progress("Gravando o LaunchAgent…")
-        let secret = installedEnvironment?["IDROID_ADMIN_SECRET"] ?? randomSecret()
+        var secret = installedEnvironment?["IDROID_ADMIN_SECRET"] ?? randomSecret()
         let retention = installedEnvironment?["IDROID_RETENTION_DAYS"] ?? "7"
+        var roleEnv: [String: String] = [:]
+        switch role {
+        case .primary(let backups):
+            let list = RelayFailover.normalized(["http://\(address)"] + backups)
+            roleEnv["IDROID_ROLE"] = "primary"
+            if list.count > 1 { roleEnv["IDROID_RELAYS"] = list.joined(separator: ",") }
+        case .replica(let primaryURL, let adminSecret):
+            guard let url = RelayFailover.normalized([primaryURL]).first, URL(string: url) != nil, !adminSecret.isEmpty else {
+                throw Failure("Informe o endereço do relay principal e o admin secret dele.")
+            }
+            await progress("Testando o acesso ao principal…")
+            try await checkPrimary(url, secret: adminSecret)
+            roleEnv["IDROID_ROLE"] = "replica"
+            roleEnv["IDROID_PRIMARY_URL"] = url
+            secret = adminSecret
+        }
         try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -97,7 +134,7 @@ enum RelayHost {
                 "IDROID_LISTEN_ADDR": address,
                 "IDROID_DATA_DIR": dataDir.path,
                 "IDROID_RETENTION_DAYS": retention,
-            ],
+            ].merging(roleEnv) { _, new in new },
             "RunAtLoad": true,
             "KeepAlive": true,
             // Tailscale may not be up yet at login: retry the bind every 10 s.
@@ -127,6 +164,24 @@ enum RelayHost {
     static func disable() throws {
         _ = try? run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(label)"])
         if isInstalled { try FileManager.default.removeItem(at: plistURL) }
+    }
+
+    /// A replica must be able to read the primary's snapshot with this secret.
+    private static func checkPrimary(_ url: String, secret: String) async throws {
+        var request = URLRequest(url: URL(string: url + "/admin/replica")!)
+        request.timeoutInterval = 8
+        request.setValue(secret, forHTTPHeaderField: "X-Admin-Secret")
+        let response: URLResponse
+        do { (_, response) = try await URLSession.shared.data(for: request) } catch {
+            throw Failure("Não alcancei o principal em \(url): \(error.localizedDescription)")
+        }
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return
+        case 403: throw Failure("O principal recusou o admin secret.")
+        case 404: throw Failure("O relay em \(url) é antigo e não tem réplica: atualize o app nele.")
+        case 409: throw Failure("\(url) também é um reserva. Aponte para o principal.")
+        case let code: throw Failure("O principal respondeu \(code.map(String.init) ?? "?").")
+        }
     }
 
     private static func tailscaleIPv4() throws -> String {

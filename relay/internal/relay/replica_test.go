@@ -24,7 +24,7 @@ func newRelay(t *testing.T, cfg Config) (*Server, *httptest.Server) {
 }
 
 func TestReplicaSyncsTokensForwardsItemsAndRefusesPairing(t *testing.T) {
-	_, primary := newRelay(t, Config{Role: RolePrimary})
+	_, primary := newRelay(t, Config{Role: RolePrimary, Relays: []string{"http://a:8443", "http://b:8443"}})
 	replicaSrv, replica := newRelay(t, Config{Role: RoleReplica, PrimaryURL: primary.URL})
 
 	// Pair two devices on the primary.
@@ -57,6 +57,11 @@ func TestReplicaSyncsTokensForwardsItemsAndRefusesPairing(t *testing.T) {
 	}
 	if len(list.Devices) != 1 || list.Devices[0].ID != phone.ID {
 		t.Fatalf("replica group: %+v", list)
+	}
+
+	var relays relaysResponse
+	if code := call(t, replica, "GET", "/relays", mac.Token, nil, &relays); code != 200 || len(relays.Relays) != 2 || relays.Role != RoleReplica {
+		t.Fatalf("replica /relays: %d %+v", code, relays)
 	}
 
 	// Identity changes are refused on the replica.

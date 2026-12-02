@@ -21,7 +21,13 @@ enum SendTarget: Hashable {
 @MainActor
 final class AppState: ObservableObject {
 
+    /// The relay config in use right now: the saved one, or the same token
+    /// pointed at a fallback relay while the primary is down (ADR-0012).
     @Published var pairing: PairingConfig?
+    /// What's saved in the Keychain (where this Mac was paired).
+    private var homePairing: PairingConfig?
+    private let failover = RelayFailover()
+    @Published private(set) var isOnFallbackRelay = false
     @Published private(set) var me: PeerDevice?
     @Published private(set) var devices: [PeerDevice] = []
     @Published private(set) var isConnected = false
@@ -228,9 +234,12 @@ final class AppState: ObservableObject {
                 await FileShareResponder.handle(event, folders: folders, config: pairing, apiClient: apiClient)
             }
         }
+        syncController.onUsePrimary = { [weak self] in self?.failover.check() }
+        failover.onSwitch = { [weak self] relay in self?.useRelay(relay) }
         syncController.onConnectionChange = { [weak self] connected in
             guard let self, self.isConnected != connected else { return }
             self.isConnected = connected
+            if !connected { self.failover.check() }
             // Catch up on anything that arrived (and on online/offline
             // changes) while the connection was down.
             if connected {
@@ -239,8 +248,12 @@ final class AppState: ObservableObject {
             }
         }
 
-        pairing = pairingStore.load()
-        if let pairing { start(pairing) }
+        homePairing = pairingStore.load()
+        pairing = homePairing
+        if let pairing {
+            start(pairing)
+            failover.start(home: pairing.relayBaseURL, relays: pairing.relays ?? [])
+        }
 
         NotificationCenter.default.addObserver(forName: ShareHandoff.requested, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.receiveShare() }
@@ -255,9 +268,33 @@ final class AppState: ObservableObject {
 
     func savePairing(_ config: PairingConfig) {
         pairingStore.save(config)
+        homePairing = config
         pairing = config
         errorMessage = nil
         start(config)
+        failover.start(home: config.relayBaseURL, relays: config.relays ?? [])
+    }
+
+    /// Failover picked another relay: same token, new address (ADR-0012).
+    private func useRelay(_ relay: String) {
+        guard var config = homePairing else { return }
+        config.relayBaseURL = relay
+        pairing = config
+        isOnFallbackRelay = failover.isOnFallback
+        statusMessage = isOnFallbackRelay
+            ? "Relay principal fora do ar — usando o reserva \(relay)"
+            : "Relay principal de volta"
+        start(config)
+    }
+
+    /// Keeps the saved failover list in step with the relay's GET /relays.
+    private func refreshRelayList(_ config: PairingConfig) async {
+        guard let list = try? await apiClient.listRelays(config), !list.isEmpty,
+              var home = homePairing, home.relays != list else { return }
+        home.relays = list
+        homePairing = home
+        pairingStore.save(home)
+        failover.update(relays: list)
     }
 
     private func start(_ config: PairingConfig) {
@@ -283,8 +320,11 @@ final class AppState: ObservableObject {
                 inputShareDeviceID = nil
             }
             probeControllable()
-        } catch RelayError.http(401) {
+            await refreshRelayList(pairing)
+        } catch RelayError.http(401) where !failover.isOnFallback {
             // This Mac was removed from another device: back to pairing.
+            // (A replica may just not have synced a new pairing yet: never
+            // forget on its word.)
             forgetPairing()
         } catch {
             errorMessage = error.localizedDescription
@@ -343,6 +383,9 @@ final class AppState: ObservableObject {
 
     func forgetPairing() {
         pairingStore.clear()
+        failover.stop()
+        homePairing = nil
+        isOnFallbackRelay = false
         syncController.disconnect()
         clipboardSyncController.stop()
         pairing = nil
