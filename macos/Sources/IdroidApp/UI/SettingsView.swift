@@ -16,6 +16,8 @@ struct SettingsView: View {
                 .tabItem { Label("Mouse", systemImage: "cursorarrow.motionlines") }
             CommandSettings()
                 .tabItem { Label("Commands", systemImage: "terminal") }
+            RelayHostSettings()
+                .tabItem { Label("Relay", systemImage: "server.rack") }
             AccountSettings()
                 .tabItem { Label("Account", systemImage: "person.crop.circle") }
         }

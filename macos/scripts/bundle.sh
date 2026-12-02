@@ -19,6 +19,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/IdroidApp "$APP/Contents/MacOS/Idroid"
 
+# Embedded relay (ADR-0011), run by Settings → Relay as a LaunchAgent.
+GO=$(command -v go || echo /opt/homebrew/bin/go)
+mkdir -p "$APP/Contents/Helpers"
+(cd ../relay && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -trimpath -ldflags="-s -w" \
+	-o "$OLDPWD/$APP/Contents/Helpers/idroid-relay" ./cmd/idroid-relay)
+
 # App icon, drawn by make-icon.swift (same mark as the Android app).
 ICONSET=.build/Idroid.iconset
 rm -rf "$ICONSET" && mkdir -p "$ICONSET"
@@ -121,6 +127,7 @@ SIGN_ID=$(security find-identity -p codesigning 2>/dev/null | awk '/"Idroid Loca
 SIGN_ID=${SIGN_ID:--}
 codesign --force --sign "$SIGN_ID" --entitlements .build/IdroidShare.entitlements "$APPEX"
 
+codesign --force --sign "$SIGN_ID" "$APP/Contents/Helpers/idroid-relay"
 codesign --force --sign "$SIGN_ID" "$APP"
 echo "Built $APP"
 
@@ -131,6 +138,10 @@ if [ "${1:-}" = "--install" ]; then
 	ditto "$APP" /Applications/Idroid.app
 	# Make the Share menu notice the (re)installed extension right away.
 	pluginkit -a /Applications/Idroid.app/Contents/PlugIns/IdroidShare.appex 2>/dev/null || true
+	# The relay agent runs the binary from the bundle: restart it on the new one.
+	if [ -f "$HOME/Library/LaunchAgents/com.idroid.relay.plist" ]; then
+		launchctl kickstart -k "gui/$(id -u)/com.idroid.relay" && echo "Restarted the embedded relay"
+	fi
 	open /Applications/Idroid.app
 	echo "Installed /Applications/Idroid.app"
 fi

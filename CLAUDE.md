@@ -2,7 +2,7 @@
 
 Compartilha arquivos, texto e área de transferência entre Android, Mac (e futuramente iPad) através de um relay próprio.
 
-- `relay/` — servidor Go (podman), roda no Mac mini via Tailscale: `http://guilhermes-mac-mini-1.tail56ad8e.ts.net:8443`
+- `relay/` — servidor Go; roda no Mac mini embutido no app Mac como LaunchAgent (ADR-0011; podman só para dev) via Tailscale: `http://guilhermes-mac-mini-1.tail56ad8e.ts.net:8443`
 - `macos/` — app SwiftUI (macOS 14+), Swift Package
 - `android/` — app Kotlin/Compose
 - `obsidian-bridge/` — plugin do Obsidian (Idroid Bridge): Copilot e VS Code no celular (ADR-0006/0007)
@@ -38,6 +38,8 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift build   # 
 Não há Xcode completo instalado, só Command Line Tools.
 
 ### Relay
+
+Produção: binário dentro do `Idroid.app`, agente `com.idroid.relay` (Settings → Relay). `bundle.sh --install` reinicia o agente. Log: `~/Library/Logs/Idroid/relay.log`; dados: `~/Library/Application Support/idroid-relay`.
 
 ```bash
 cd relay
