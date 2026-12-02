@@ -25,6 +25,7 @@ type Server struct {
 	pairing *pairingStore
 	fs      *fsProxy
 	mux     *http.ServeMux
+	replica replicaStatus
 }
 
 func NewServer(cfg Config, devices *deviceStore, items *itemStore, h *hub, pairing *pairingStore) *Server {
@@ -37,14 +38,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.Serve
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
-	s.mux.HandleFunc("POST /admin/devices", s.handleAdminRegisterDevice)
+	s.mux.HandleFunc("POST /admin/devices", s.primaryOnly(s.handleAdminRegisterDevice))
+	s.mux.HandleFunc("GET /admin/replica", s.handleAdminReplica)
+	s.mux.HandleFunc("POST /admin/items", s.handleAdminItems)
+	s.mux.Handle("GET /relays", s.withAuth(s.handleRelays))
 
-	s.mux.HandleFunc("POST /pair/start", s.handlePairStart)
-	s.mux.HandleFunc("POST /pair/claim", s.handlePairClaim)
+	s.mux.HandleFunc("POST /pair/start", s.primaryOnly(s.handlePairStart))
+	s.mux.HandleFunc("POST /pair/claim", s.primaryOnly(s.handlePairClaim))
 	s.mux.HandleFunc("GET /pair/status/{session_id}", s.handlePairStatus)
 
 	s.mux.Handle("GET /devices", s.withAuth(s.handleDevicesList))
-	s.mux.Handle("DELETE /devices/{id}", s.withAuth(s.handleDeviceRemove))
+	s.mux.Handle("DELETE /devices/{id}", s.withAuth(s.primaryOnly(s.handleDeviceRemove)))
 
 	s.mux.Handle("POST /upload", s.withAuth(s.handleUpload))
 	s.mux.Handle("GET /inbox", s.withAuth(s.handleInboxList))
@@ -57,10 +61,6 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /fs/{device_id}/{op}", s.withAuth(s.handleFSRequest))
 	s.mux.Handle("GET /fs/pull/{request_id}", s.withAuth(s.handleFSPull))
 	s.mux.Handle("POST /fs/respond/{request_id}", s.withAuth(s.handleFSRespond))
-}
-
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // --- Admin: device provisioning -------------------------------------------------

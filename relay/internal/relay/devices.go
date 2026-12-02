@@ -191,3 +191,58 @@ func (ds *deviceStore) Remove(id string) error {
 	delete(ds.byToken, d.Token)
 	return ds.persist()
 }
+
+// Snapshot returns a copy of every device, tokens included, for replication
+// to a replica relay (GET /admin/replica, ADR-0012).
+func (ds *deviceStore) Snapshot() []Device {
+	ds.mu.RLock()
+	defer ds.mu.RUnlock()
+	out := make([]Device, 0, len(ds.byID))
+	for _, d := range ds.byID {
+		out = append(out, *d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Replace swaps the whole registry for a primary's snapshot and reports
+// which groups changed (so their online members can refetch /devices).
+// Only a replica calls this.
+func (ds *deviceStore) Replace(devices []Device) (changedGroups []string, err error) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+
+	changed := map[string]bool{}
+	next := make(map[string]*Device, len(devices))
+	for i := range devices {
+		d := devices[i]
+		if d.GroupID == "" {
+			d.GroupID = d.ID
+		}
+		if old, ok := ds.byID[d.ID]; !ok || *old != d {
+			changed[d.GroupID] = true
+			if ok {
+				changed[old.GroupID] = true
+			}
+		}
+		next[d.ID] = &d
+	}
+	for id, old := range ds.byID {
+		if _, ok := next[id]; !ok {
+			changed[old.GroupID] = true
+		}
+	}
+	if len(changed) == 0 {
+		return nil, nil
+	}
+
+	ds.byID = next
+	ds.byToken = make(map[string]*Device, len(next))
+	for _, d := range next {
+		ds.byToken[d.Token] = d
+	}
+	for g := range changed {
+		changedGroups = append(changedGroups, g)
+	}
+	return changedGroups, ds.persist()
+}

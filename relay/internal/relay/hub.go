@@ -111,3 +111,24 @@ func (h *hub) send(deviceID string, event NotifyEvent) {
 		_ = c.WriteMessage(websocket.TextMessage, payload)
 	}
 }
+
+// OnlineIDs lists devices holding at least one websocket.
+func (h *hub) OnlineIDs() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := make([]string, 0, len(h.conns))
+	for id, conns := range h.conns {
+		if len(conns) > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// NotifyUsePrimary tells every connected device (on a replica) that the
+// primary answers again, so they switch back to it (ADR-0012).
+func (h *hub) NotifyUsePrimary() {
+	for _, id := range h.OnlineIDs() {
+		h.send(id, NotifyEvent{Event: "use_primary"})
+	}
+}

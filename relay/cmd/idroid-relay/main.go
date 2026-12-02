@@ -42,9 +42,11 @@ func main() {
 
 	stopCleanup := relay.StartCleanupLoop(ctx, items, time.Hour)
 	defer stopCleanup()
+	stopReplica := srv.StartReplicaLoop(ctx)
+	defer stopReplica()
 
 	go func() {
-		log.Printf("idroid-relay listening on %s (data dir: %s, retention: %s)", cfg.ListenAddr, cfg.DataDir, cfg.Retention)
+		log.Printf("idroid-relay %s listening on %s (data dir: %s, retention: %s)", cfg.Role, cfg.ListenAddr, cfg.DataDir, cfg.Retention)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("serve: %v", err)
 		}

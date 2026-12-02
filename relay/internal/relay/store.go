@@ -201,3 +201,15 @@ func (s *itemStore) CleanupExpired(now time.Time) []string {
 	}
 	return expired
 }
+
+// All returns every stored item's metadata, oldest first.
+func (s *itemStore) All() []*ItemMeta {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*ItemMeta, 0, len(s.index))
+	for _, m := range s.index {
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}

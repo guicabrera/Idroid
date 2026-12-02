@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -24,7 +25,23 @@ type Config struct {
 	// Retention is how long an undelivered item is kept before the cleanup
 	// sweep deletes it.
 	Retention time.Duration
+
+	// Role is "primary" (default) or "replica" (ADR-0012). A replica copies
+	// device identities from PrimaryURL and refuses pairing changes.
+	Role       string
+	PrimaryURL string
+
+	// Relays is the ordered relay list handed to clients (GET /relays):
+	// they use the first one that answers /healthz. Empty means just this one.
+	Relays []string
 }
+
+func (c Config) IsReplica() bool { return c.Role == RoleReplica }
+
+const (
+	RolePrimary = "primary"
+	RoleReplica = "replica"
+)
 
 func LoadConfig() (Config, error) {
 	cfg := Config{
@@ -42,6 +59,23 @@ func LoadConfig() (Config, error) {
 
 	if cfg.AdminSecret == "" {
 		return Config{}, errMissingAdminSecret
+	}
+
+	cfg.Role = getEnv("IDROID_ROLE", RolePrimary)
+	cfg.PrimaryURL = strings.TrimRight(os.Getenv("IDROID_PRIMARY_URL"), "/")
+	for _, r := range strings.Split(os.Getenv("IDROID_RELAYS"), ",") {
+		if r = strings.TrimRight(strings.TrimSpace(r), "/"); r != "" {
+			cfg.Relays = append(cfg.Relays, r)
+		}
+	}
+	switch cfg.Role {
+	case RolePrimary:
+	case RoleReplica:
+		if cfg.PrimaryURL == "" {
+			return Config{}, errMissingPrimaryURL
+		}
+	default:
+		return Config{}, errInvalidRole
 	}
 
 	return cfg, nil
