@@ -9,7 +9,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +46,9 @@ class MainActivity : ComponentActivity() {
     /** The Mac whose terminal is open (TerminalScreen, ADR-0005). */
     private var terminalDevice by mutableStateOf<PeerDevice?>(null)
 
+    /** Tabs sent to the background with Home: still running, Home shown on top. */
+    private var terminalMinimized by mutableStateOf(false)
+
     /** Where the files picked in the open document picker go. */
     private var pendingFileTarget: SendTarget = null
 
@@ -61,9 +70,21 @@ class MainActivity : ComponentActivity() {
                 val pairing = uiState.pairing
                 val browsing = browsingDevice
                 val terminal = terminalDevice
-                if (pairing != null && terminal != null && !addingDevice) {
-                    com.idroid.app.ui.TerminalTabs(device = terminal, pairing = pairing, onBack = { terminalDevice = null })
-                } else if (pairing != null && browsing != null && !addingDevice) {
+                val tabsShown = pairing != null && terminal != null && !addingDevice && !terminalMinimized
+                Box(Modifier.fillMaxSize()) {
+                // Kept composed while minimized so terminals, SSH, Copilot and VS Code keep their sessions.
+                if (pairing != null && terminal != null) key(terminal.id) {
+                    Box(Modifier.fillMaxSize().zIndex(if (tabsShown) 1f else 0f).graphicsLayer { alpha = if (tabsShown) 1f else 0f }) {
+                        com.idroid.app.ui.TerminalTabs(
+                            device = terminal, pairing = pairing,
+                            onBack = { terminalDevice = null; terminalMinimized = false },
+                            onHome = { terminalMinimized = true },
+                            visible = tabsShown,
+                        )
+                    }
+                }
+                if (!tabsShown) Box(Modifier.fillMaxSize().zIndex(1f)) {
+                if (pairing != null && browsing != null && !addingDevice) {
                     FileBrowserScreen(device = browsing, pairing = pairing, onBack = { browsingDevice = null })
                 } else if (pairing == null || addingDevice) {
                     PairingScreen(
@@ -97,10 +118,12 @@ class MainActivity : ComponentActivity() {
                         onAddDevice = { addingDevice = true },
                         onRemoveDevice = viewModel::removeDevice,
                         onBrowseDevice = { browsingDevice = it },
-                        onOpenTerminal = { terminalDevice = it },
-                        onLeave = { viewModel.leave { stopService(Intent(this, RelaySyncService::class.java)) } },
+                        onOpenTerminal = { terminalDevice = it; terminalMinimized = false },
+                        onLeave = { viewModel.leave { stopService(Intent(this@MainActivity, RelaySyncService::class.java)) } },
                         onDismissMessages = viewModel::dismissMessages,
                     )
+                }
+                }
                 }
             }
         }

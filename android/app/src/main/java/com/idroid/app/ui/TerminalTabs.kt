@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.runtime.DisposableEffect
@@ -80,7 +81,13 @@ private sealed interface TermTab {
  * connected; hidden tabs sit transparent under the visible one.
  */
 @Composable
-fun TerminalTabs(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit) {
+fun TerminalTabs(
+    device: PeerDevice,
+    pairing: PairingConfig,
+    onBack: () -> Unit,
+    onHome: () -> Unit = onBack,
+    visible: Boolean = true,
+) {
     val app = LocalContext.current.applicationContext as IdroidApplication
     val scope = rememberCoroutineScope()
     var nextId by remember { mutableIntStateOf(2) }
@@ -146,6 +153,8 @@ fun TerminalTabs(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit)
     Column(Modifier.fillMaxSize()) {
         if (!fullscreen) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.fillMaxWidth().statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+                // Home keeps every tab alive in the background; opening the same Mac again returns here.
+                IconButton(onClick = onHome) { Icon(Icons.Filled.Home, "Início") }
                 val selectedIndex = tabs.indexOfFirst { it.id == selected }.coerceAtLeast(0)
                 ScrollableTabRow(
                     selectedTabIndex = selectedIndex,
@@ -227,7 +236,7 @@ fun TerminalTabs(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit)
         Box(Modifier.weight(1f).fillMaxWidth().consumeWindowInsets(WindowInsets.statusBars)) {
             tabs.forEach { tab ->
                 key(tab.id) {
-                    val active = tab.id == selected
+                    val active = visible && tab.id == selected
                     // Every tab stays placed full size, stacked: the visible one on top (its
                     // Scaffold surface takes the touches), the others transparent underneath.
                     // 0-size or unplaced tabs drew over the tab row (native views included).
@@ -235,18 +244,18 @@ fun TerminalTabs(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit)
                         when (tab) {
                             is TermTab.Shell -> TerminalScreen(
                                 device, pairing,
-                                onBack = onBack,
+                                onBack = onHome,
                                 active = active,
                                 onOpenSsh = ::addSsh,
                                 chrome = !fullscreen,
                                 onOpenCopilot = ::addCopilot,
                             )
-                            is TermTab.Ssh -> SshScreen(device, pairing, tab.catalog, onBack = { close(tab) }, active = active, chrome = !fullscreen)
+                            is TermTab.Ssh -> SshScreen(device, pairing, tab.catalog, onBack = onHome, active = active, chrome = !fullscreen)
                             is TermTab.Copilot -> CopilotScreen(
-                                device, pairing, onBack = { close(tab) }, active = active,
+                                device, pairing, onBack = onHome, active = active,
                                 startNew = tab.startNew, chrome = !fullscreen,
                             )
-                            is TermTab.VsCode -> VsCodeScreen(device, pairing, onBack = { close(tab) }, active = active, chrome = !fullscreen)
+                            is TermTab.VsCode -> VsCodeScreen(device, pairing, onBack = onHome, active = active, chrome = !fullscreen)
                         }
                     }
                 }
@@ -263,5 +272,5 @@ fun TerminalTabs(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit)
     }
     }
     // Registered after the tabs, so it takes Back before them.
-    BackHandler(enabled = fullscreen) { fullscreen = false }
+    BackHandler(enabled = visible && fullscreen) { fullscreen = false }
 }
