@@ -47,6 +47,16 @@ Read from environment variables (kept this way so the launchd plist can stay a s
 | `IDROID_DATA_DIR` | `~/Library/Application Support/idroid-relay` | Where device records and item blobs are persisted. |
 | `IDROID_RETENTION_DAYS` | `7` | How long an item is kept before the cleanup sweep deletes it. |
 
+## Redundância (ADR-0012)
+
+| Variável | Notas |
+|---|---|
+| `IDROID_ROLE` | `primary` (padrão) ou `replica`. |
+| `IDROID_PRIMARY_URL` | No reserva: URL do principal. O `IDROID_ADMIN_SECRET` tem que ser o mesmo do principal. |
+| `IDROID_RELAYS` | No principal: lista ordenada separada por vírgula (ele mesmo primeiro, depois os reservas). Os clientes recebem via `GET /relays` e usam o primeiro que responder. |
+
+Endpoints novos: `GET /relays` (token), `GET /admin/replica` e `POST /admin/items` (`X-Admin-Secret`, só no principal). No reserva, `/pair/*`, `DELETE /devices/{id}` e `POST /admin/devices` respondem `503`. `/healthz` passa a trazer `role` (e, no reserva, `primary_up`/`last_sync`). Configuração pelo app Mac: Settings → Relay → Redundância.
+
 ## Running locally
 
 ```sh

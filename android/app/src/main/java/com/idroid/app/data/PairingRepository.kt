@@ -35,13 +35,29 @@ class PairingRepository(context: Context) {
         )
     }
 
+    /**
+     * Relay chosen by [RelayFailover] while the saved one is down (ADR-0012).
+     * Kept in memory only: after a restart the phone starts from the saved
+     * relay and the failover check moves it again within seconds.
+     */
+    @Volatile
+    var activeRelay: String? = null
+
+    /** The config to use right now: the saved token, pointed at the active relay. */
     fun load(): PairingConfig? {
+        val home = loadHome() ?: return null
+        return activeRelay?.let { home.copy(relayBaseUrl = it) } ?: home
+    }
+
+    /** Exactly what was saved at pairing time. */
+    fun loadHome(): PairingConfig? {
         val relayBaseUrl = prefs.getString(KEY_RELAY_BASE_URL, null) ?: return null
         val deviceToken = prefs.getString(KEY_DEVICE_TOKEN, null) ?: return null
         return PairingConfig(relayBaseUrl, deviceToken)
     }
 
     fun save(config: PairingConfig) {
+        activeRelay = null
         prefs.edit()
             .clear() // drops the single-recipient keys older builds stored
             .putString(KEY_RELAY_BASE_URL, config.relayBaseUrl)
@@ -49,12 +65,22 @@ class PairingRepository(context: Context) {
             .apply()
     }
 
+    /** Ordered failover list from GET /relays, primary first; empty = only the saved relay. */
+    fun relays(): List<String> =
+        prefs.getString(KEY_RELAYS, null)?.split(",")?.filter { it.isNotBlank() }.orEmpty()
+
+    fun saveRelays(relays: List<String>) {
+        prefs.edit().putString(KEY_RELAYS, relays.joinToString(",")).apply()
+    }
+
     fun clear() {
+        activeRelay = null
         prefs.edit().clear().apply()
     }
 
     private companion object {
         const val KEY_RELAY_BASE_URL = "relay_base_url"
         const val KEY_DEVICE_TOKEN = "device_token"
+        const val KEY_RELAYS = "relays"
     }
 }

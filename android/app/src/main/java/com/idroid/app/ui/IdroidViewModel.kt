@@ -28,6 +28,8 @@ data class HomeUiState(
     val isConnected: Boolean = false,
     val errorMessage: String? = null,
     val statusMessage: String? = null,
+    /** On a backup relay while the primary is down (ADR-0012). */
+    val onFallbackRelay: Boolean = false,
 ) {
     fun deviceName(id: String): String = devices.firstOrNull { it.id == id }?.name ?: "Unknown device"
 }
@@ -45,6 +47,19 @@ class IdroidViewModel(application: Application) : AndroidViewModel(application) 
         refresh()
         viewModelScope.launch {
             app.relayConnected.collect { connected -> _uiState.update { it.copy(isConnected = connected) } }
+        }
+        viewModelScope.launch {
+            // Failover moved the group to another relay (ADR-0012): same token, new address.
+            app.activeRelay.collect {
+                val current = pairingRepository.load() ?: return@collect
+                if (current != _uiState.value.pairing) {
+                    _uiState.update { state -> state.copy(pairing = current) }
+                    refresh()
+                }
+            }
+        }
+        viewModelScope.launch {
+            app.onFallbackRelay.collect { fallback -> _uiState.update { it.copy(onFallbackRelay = fallback) } }
         }
         viewModelScope.launch {
             app.relayEvents.collect { event ->
@@ -90,7 +105,8 @@ class IdroidViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess { response -> _uiState.update { it.copy(me = response.me, devices = response.devices) } }
                 .onFailure { e ->
                     // This phone was removed from another device: back to pairing.
-                    if (e is RelayException && e.httpCode == 401) forgetPairing() else showError(e)
+                    // (A backup relay may just not have synced a new pairing yet.)
+                    if (e is RelayException && e.httpCode == 401 && !app.relayFailover.isOnFallback()) forgetPairing() else showError(e)
                 }
         }
     }

@@ -127,6 +127,7 @@ class RelaySyncService : Service() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (!isCurrent(webSocket)) return
                     app.relayConnected.value = true
+                    serviceScope.launch { refreshRelayList() }
                     // Catch up on anything that arrived while disconnected.
                     app.relayEvents.tryEmit("new_item")
                     app.relayEvents.tryEmit("devices_changed")
@@ -140,6 +141,7 @@ class RelaySyncService : Service() {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!isCurrent(webSocket)) return
                     app.relayConnected.value = false
+                    serviceScope.launch { checkFailover() }
                     scheduleReconnect()
                 }
 
@@ -166,12 +168,28 @@ class RelaySyncService : Service() {
         watchdog = serviceScope.launch {
             while (true) {
                 delay(WATCHDOG_INTERVAL_MS)
+                // Also brings the group back to the primary once it returns.
+                if (checkFailover()) continue
                 if (!app.relayConnected.value) {
                     Log.w(TAG, "still offline after ${WATCHDOG_INTERVAL_MS / 1000}s, reconnecting")
                     connect()
                 }
             }
         }
+    }
+
+    /** ADR-0012: switch relays if needed; true when it did (and reconnected). */
+    private suspend fun checkFailover(): Boolean {
+        if (!app.relayFailover.check()) return false
+        Log.i(TAG, "relay switched to ${app.pairingRepository.load()?.relayBaseUrl}")
+        connect()
+        return true
+    }
+
+    private suspend fun refreshRelayList() {
+        val pairing = app.pairingRepository.load() ?: return
+        val list = runCatching { app.relayApiClient.listRelays(pairing) }.getOrNull() ?: return
+        if (app.relayFailover.updateRelays(list)) checkFailover()
     }
 
     private fun scheduleReconnect() {
@@ -193,6 +211,11 @@ class RelaySyncService : Service() {
             // The Mac's pointer crossed onto this phone (ADR-0008).
             val pairing = app.pairingRepository.load() ?: return
             if (event.sender_id.isNotEmpty()) InputControlService.join(pairing, event.sender_id)
+            return
+        }
+        if (event.event == "use_primary") {
+            // A backup relay says the primary is back.
+            serviceScope.launch { checkFailover() }
             return
         }
         app.relayEvents.tryEmit(event.event)

@@ -40,6 +40,14 @@ class IdroidApplication : Application() {
     /** Whether RelaySyncService's websocket to the relay is currently open. */
     val relayConnected = MutableStateFlow(false)
 
+    /** Relay picked by [relayFailover] instead of the saved one (ADR-0012); null = saved relay. */
+    val activeRelay = MutableStateFlow<String?>(null)
+
+    /** True while the group is on a backup relay (the primary is down). */
+    val onFallbackRelay = MutableStateFlow(false)
+
+    val relayFailover: com.idroid.app.data.RelayFailover by lazy { com.idroid.app.data.RelayFailover(this) }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()

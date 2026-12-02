@@ -1,12 +1,12 @@
 ---
 tags: [Documentation/ADR]
-status: proposed
+status: accepted
 date: 2026-12-02
 ---
 
 # ADR-0012: Redundância do relay (mais de um Mac servindo o mesmo grupo)
 
-> **Resumo (proposta):** relay **primário + reservas**. Os reservas copiam do primário só a identidade (aparelhos, tokens, grupos); os aparelhos conhecem a lista de relays e vão todos para o primeiro que responde, na mesma ordem. Itens pendentes não são replicados.
+> **Resumo:** relay **primário + reservas**. Os reservas copiam do primário só a identidade (aparelhos, tokens, grupos); os aparelhos conhecem a lista de relays e vão todos para o primeiro que responde, na mesma ordem. Itens pendentes não são replicados.
 
 ## Contexto
 Com o [ADR-0011](ADR-0011-relay-embedded-in-mac-app.md), qualquer Mac com o app pode ser relay, mas cada relay é uma ilha: `devices.json` (tokens e grupos) e `items/` vivem só nele, e cada aparelho conhece um único `relayBaseURL`. Se o Mac mini cai, desliga ou perde o Tailscale, tudo para: clipboard, inbox, arquivos ao vivo, terminal, Copilot, mouse e espelhamento.
@@ -52,7 +52,7 @@ Um nome único na tailnet que aponta para o Mac saudável.
 - **Prós:** os clientes não mudam.
 - **Contras:** o Tailscale Services ainda depende de plano e ACL específicos e não tem health-check fino controlado por nós; continua precisando da réplica de identidade da opção 2. Pode complementar a opção 2 no futuro, mas não a substitui.
 
-## Decisão proposta
+## Decisão
 Opção 2. Implementação em fases:
 1. **Relay (Go):**
    - `IDROID_ROLE=primary|replica` e `IDROID_PRIMARY_URL`.
@@ -73,3 +73,4 @@ Opção 2. Implementação em fases:
 | Data | Status | Nota |
 |---|---|---|
 | 2026-12-02 | proposed | Proposta: primário + reservas com failover nos clientes. |
+| 2026-12-02 | accepted | Fases 1–3 implementadas (relay, Mac, Android). Diferenças da proposta: réplica a cada 30 s (sem push); a lista de relays é configurada só no principal (`IDROID_RELAYS`) e vai junto no snapshot; `use_primary` é enviado pelo reserva a cada sync bem-sucedido enquanto houver aparelhos conectados nele; 401 de um reserva nunca desfaz o pareamento no cliente. Fase 4 (teste real com dois Macs) pendente. |

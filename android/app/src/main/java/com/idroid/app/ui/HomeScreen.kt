@@ -267,7 +267,7 @@ private fun StatusHeader(uiState: HomeUiState) {
                             .background(if (uiState.isConnected) IdroidColors.Online else Color.White.copy(alpha = 0.5f), CircleShape),
                     )
                     Text(
-                        if (uiState.isConnected) "Connected" else "Offline — reconnecting",
+                        if (!uiState.isConnected) "Offline — reconnecting" else if (uiState.onFallbackRelay) "Connected (backup relay)" else "Connected",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.9f),
                         modifier = Modifier.padding(start = 6.dp),

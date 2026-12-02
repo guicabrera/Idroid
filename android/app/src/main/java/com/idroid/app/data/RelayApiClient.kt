@@ -33,6 +33,9 @@ private const val TRAILER_MARK = "\n\u001E"
 
 class RelayException(message: String, val httpCode: Int? = null) : IOException(message)
 
+@kotlinx.serialization.Serializable
+data class RelaysResponse(val relays: List<String> = emptyList(), val role: String = "")
+
 data class DownloadResult(val contentType: String, val filename: String?)
 
 /**
@@ -92,6 +95,24 @@ class RelayApiClient {
         val request = authedRequest(config, "/devices").get().build()
         val body = executeForString(request)
         return json.decodeFromString(body)
+    }
+
+    /** Ordered failover list (ADR-0012); empty on relays without one. */
+    suspend fun listRelays(config: PairingConfig): List<String> {
+        val body = executeForString(authedRequest(config, "/relays").get().build())
+        return json.decodeFromString<RelaysResponse>(body).relays
+    }
+
+    /** True when [relayBaseUrl]/healthz answers 200 within a few seconds. */
+    suspend fun isHealthy(relayBaseUrl: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            healthClient.newCall(Request.Builder().url(relayBaseUrl.trimEnd('/') + "/healthz").get().build())
+                .execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    private val healthClient by lazy {
+        httpClient.newBuilder().callTimeout(4, TimeUnit.SECONDS).connectTimeout(4, TimeUnit.SECONDS).build()
     }
 
     /** Unpairs a device in this phone's group (or this phone itself). */
