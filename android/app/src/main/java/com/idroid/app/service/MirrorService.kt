@@ -47,6 +47,10 @@ class MirrorService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_BRIGHTNESS) {
+            InputControlService.restoreBrightness()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             stopSelf()
             return START_NOT_STICKY
@@ -63,6 +67,12 @@ class MirrorService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_slideshow)
             .setContentTitle("Espelhando a tela no Mac")
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Restaurar brilho",
+                android.app.PendingIntent.getService(this, 1, Intent(this, MirrorService::class.java).setAction(ACTION_BRIGHTNESS),
+                    android.app.PendingIntent.FLAG_IMMUTABLE)).build())
+            .addAction(Notification.Action.Builder(null, "Parar espelhamento",
+                android.app.PendingIntent.getService(this, 2, Intent(this, MirrorService::class.java).setAction(ACTION_STOP),
+                    android.app.PendingIntent.FLAG_IMMUTABLE)).build())
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -84,6 +94,7 @@ class MirrorService : Service() {
 
     private fun start(mp: MediaProjection) {
         running = true
+        active = true
         size = captureSize()
         val (w, h, dpi) = size
         val (enc, surface) = newEncoder(w, h)
@@ -248,6 +259,8 @@ class MirrorService : Service() {
 
     override fun onDestroy() {
         running = false
+        active = false
+        InputControlService.restoreBrightness()
         rotationListener?.let { l -> runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(l) } }
         runCatching { server?.close() }
         synchronized(this) { runCatching { client?.close() }; client = null }
@@ -263,6 +276,9 @@ class MirrorService : Service() {
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         const val ACTION_STOP = "com.idroid.app.MIRROR_STOP"
+        const val ACTION_BRIGHTNESS = "com.idroid.app.MIRROR_BRIGHTNESS"
+        /** True only while the capture is really running (the dimmer's watchdog checks it). */
+        @Volatile var active = false
         private const val NOTIFICATION_ID = 42
         private const val FLAG_CONFIG = 1
         private const val FLAG_KEY = 2

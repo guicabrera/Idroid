@@ -88,7 +88,12 @@ class InputControlService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() {}
+    override fun onInterrupt() { dimScreen(false) }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        dimScreen(false)
+        return super.onUnbind(intent)
+    }
 
     // --- Connection -------------------------------------------------------------
 
@@ -199,6 +204,7 @@ class InputControlService : AccessibilityService() {
         main.post {
             if (webSocket === socket) {
                 socket = null
+                dimScreen(false)
                 holdWifi(false)
                 stopUdp()
                 MirrorService.stop(this@InputControlService)
@@ -511,16 +517,35 @@ class InputControlService : AccessibilityService() {
     }
 
     private var dimmer: android.view.View? = null
+    private var screenOffReceiver: android.content.BroadcastReceiver? = null
+
+    // Safety net: the dim must never outlive the mirror. Besides the explicit
+    // stop paths, this re-checks every 2 s and lifts it if the capture or the
+    // link to the Mac is gone. Nothing here touches the system brightness
+    // setting: it's a window override, so removing the window (or the process
+    // dying, which removes its windows) always brings the user's brightness back.
+    private val dimWatchdog = object : Runnable {
+        override fun run() {
+            if (dimmer == null) return
+            if (!MirrorService.active || socket == null) { dimScreen(false); return }
+            main.postDelayed(this, 2000)
+        }
+    }
 
     /**
      * While mirroring, turns the phone's backlight to the minimum so the user
      * doesn't watch the same screen twice. A black overlay would end up in the
      * MediaProjection capture too; a 1px invisible window with a brightness
      * override only dims the panel, the mirrored pixels stay intact.
+     * Ways out: mirror stops, Mac disconnects, watchdog, power button (screen
+     * off), "Restaurar brilho" in the notification, service destroyed.
      */
     fun dimScreen(on: Boolean) {
         if (!on) {
-            dimmer?.let { runCatching { windowManager.removeView(it) } }
+            main.removeCallbacks(dimWatchdog)
+            screenOffReceiver?.let { runCatching { unregisterReceiver(it) } }
+            screenOffReceiver = null
+            dimmer?.let { v -> runCatching { windowManager.removeViewImmediate(v) }.onFailure { runCatching { windowManager.removeView(v) } } }
             dimmer = null
             return
         }
@@ -529,11 +554,18 @@ class InputControlService : AccessibilityService() {
         val params = WindowManager.LayoutParams(
             1, 1,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply { screenBrightness = 0.01f; alpha = 0f }
-        runCatching { windowManager.addView(view, params); dimmer = view }
+        if (runCatching { windowManager.addView(view, params) }.isFailure) return
+        dimmer = view
+        // Pressing power is the instinctive escape: lift the dim for good.
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: Intent) { dimScreen(false) }
+        }
+        registerReceiver(receiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
+        screenOffReceiver = receiver
+        main.postDelayed(dimWatchdog, 2000)
     }
 
     companion object {
@@ -563,6 +595,12 @@ class InputControlService : AccessibilityService() {
                     put("w", width); put("h", height)
                 }
             }
+        }
+
+        /** Lifts the dim from anywhere (notification action, MirrorService teardown). */
+        fun restoreBrightness() {
+            val service = instance ?: return
+            service.main.post { service.dimScreen(false) }
         }
 
         fun mirrorStopped() {
