@@ -334,7 +334,9 @@ class InputControlService : AccessibilityService() {
         val tx = (x + scrollX * SCROLL_GAIN).coerceIn(1f, w - 2)
         val ty = (y + scrollY * SCROLL_GAIN).coerceIn(1f, h - 2)
         scrollX = 0f; scrollY = 0f
-        if (abs(tx - x) < 2 && abs(ty - y) < 2) return
+        // A few-pixel stroke is read by Android as a TAP: stray trackpad/Magic Mouse
+        // scroll noise used to fire "ghost" clicks. Only real swipes go through.
+        if (hypot(tx - x, ty - y) < MIN_SWIPE_PX) return
         gesture(Path().apply { moveTo(x, y); lineTo(tx, ty) }, 120)
     }
 
@@ -569,6 +571,7 @@ class InputControlService : AccessibilityService() {
     }
 
     companion object {
+        private const val MIN_SWIPE_PX = 40f
         private const val SCROLL_GAIN = 6f
         private const val SCROLL_IDLE_MS = 60L
         private const val TAP_SLOP = 12f

@@ -82,6 +82,11 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
 
     var isOpen: Bool { window != nil }
 
+    /// A mouseUp lost to another window would leave the phone "pressed": release it.
+    func windowDidResignKey(_ notification: Notification) {
+        if view?.isPressed == true { view?.isPressed = false; send(["t": "up"]) }
+    }
+
     func windowWillClose(_ notification: Notification) {
         window = nil
         close(notify: true)
@@ -307,12 +312,21 @@ final class MirrorView: NSView {
         send?(["t": "pos", "x": Double(x), "y": Double(y)])
     }
 
-    override func mouseDown(with event: NSEvent) { sendPos(event); send?(["t": "down"]) }
-    override func mouseDragged(with event: NSEvent) { sendPos(event) }
-    override func mouseUp(with event: NSEvent) { sendPos(event); send?(["t": "up"]) }
+    var isPressed = false
+    override func mouseDown(with event: NSEvent) { isPressed = true; sendPos(event); send?(["t": "down"]) }
+    override func mouseDragged(with event: NSEvent) { if isPressed { sendPos(event) } }
+    override func mouseUp(with event: NSEvent) {
+        guard isPressed else { return }
+        isPressed = false
+        sendPos(event); send?(["t": "up"])
+    }
     override func rightMouseDown(with event: NSEvent) { send?(["t": "rclick"]) }
 
     override func scrollWheel(with event: NSEvent) {
+        // Only scrolls the user is doing now: no inertia tail, no resting-finger noise.
+        if !event.momentumPhase.isEmpty { return }
+        if abs(event.scrollingDeltaX) < 1 && abs(event.scrollingDeltaY) < 1 { return }
+        guard window?.isKeyWindow == true else { return }
         sendPos(event)
         // Same convention as the event tap path: point deltas, phone swipes along them.
         send?(["t": "scroll", "dx": Double(event.scrollingDeltaX), "dy": Double(event.scrollingDeltaY)])
