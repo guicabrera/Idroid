@@ -79,9 +79,41 @@ class MirrorService : Service() {
         return START_NOT_STICKY
     }
 
+    private var size = Triple(0, 0, 0)
+    private var rotationListener: DisplayManager.DisplayListener? = null
+
     private fun start(mp: MediaProjection) {
         running = true
-        val (w, h, dpi) = captureSize()
+        size = captureSize()
+        val (w, h, dpi) = size
+        val (enc, surface) = newEncoder(w, h)
+        codec = enc
+        display = mp.createVirtualDisplay(
+            "idroid-mirror", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
+        )
+
+        val ss = ServerSocket(0)
+        server = ss
+        Thread({ acceptLoop(ss) }, "idroid-mirror-accept").apply { isDaemon = true; start() }
+        Thread({ drain(enc) }, "idroid-mirror-encode").apply { isDaemon = true; start() }
+
+        // Rotation: the virtual display keeps its size unless we resize it, so a
+        // landscape app would show letterboxed (or not turn at all) on the Mac.
+        val dm = getSystemService(DisplayManager::class.java)
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == android.view.Display.DEFAULT_DISPLAY) onRotated()
+            }
+        }
+        dm.registerDisplayListener(listener, android.os.Handler(mainLooper))
+        rotationListener = listener
+
+        InputControlService.mirrorReady(ss.localPort, key, w, h)
+    }
+
+    private fun newEncoder(w: Int, h: Int): Pair<MediaCodec, Surface> {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
@@ -94,19 +126,29 @@ class MirrorService : Service() {
         }
         val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val surface: Surface = enc.createInputSurface()
+        val surface = enc.createInputSurface()
         enc.start()
-        codec = enc
-        display = mp.createVirtualDisplay(
-            "idroid-mirror", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null,
-        )
+        return enc to surface
+    }
 
-        val ss = ServerSocket(0)
-        server = ss
-        Thread({ acceptLoop(ss) }, "idroid-mirror-accept").apply { isDaemon = true; start() }
-        Thread({ drain(enc) }, "idroid-mirror-encode").apply { isDaemon = true; start() }
-
-        InputControlService.mirrorReady(ss.localPort, key, w, h)
+    /** Phone turned: new encoder at the new size; the fresh SPS/PPS tells the Mac to reshape the window. */
+    private fun onRotated() {
+        if (!running) return
+        val next = captureSize()
+        if (next.first == size.first && next.second == size.second) return
+        size = next
+        val (w, h, dpi) = next
+        val old = codec
+        val vd = display ?: return
+        runCatching {
+            val (enc, surface) = newEncoder(w, h)
+            synchronized(this) { config = null; codec = enc }
+            vd.resize(w, h, dpi)
+            vd.surface = surface
+            Thread({ drain(enc) }, "idroid-mirror-encode").apply { isDaemon = true; start() }
+        }
+        runCatching { old?.stop() }
+        runCatching { old?.release() }
     }
 
     /** Keeps the phone's aspect ratio, long side at most 1600 px (enough for a Mac window, light on Wi-Fi). */
@@ -137,8 +179,10 @@ class MirrorService : Service() {
                 val out = DataOutputStream(sock.getOutputStream().buffered(1 shl 16))
                 synchronized(this) {
                     runCatching { client?.close() }
-                    config?.let { writeFrame(out, it, 0, FLAG_CONFIG) }
+                    queue.clear()
+                    config?.let { queue.offer(Frame(it, 0, FLAG_CONFIG)) }
                     client = out
+                    if (writer == null) writer = Thread({ writeLoop() }, "idroid-mirror-send").apply { isDaemon = true; start() }
                 }
                 codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
             }.onFailure { runCatching { sock.close() } }
@@ -147,26 +191,54 @@ class MirrorService : Service() {
 
     private fun drain(enc: MediaCodec) {
         val info = MediaCodec.BufferInfo()
-        while (running) {
+        while (running && codec === enc) {
             val index = runCatching { enc.dequeueOutputBuffer(info, 100_000) }.getOrElse { return }
             if (index < 0) continue
-            val buf = enc.getOutputBuffer(index)
+            val buf = runCatching { enc.getOutputBuffer(index) }.getOrElse { return }
             if (buf != null && info.size > 0) {
                 val bytes = ByteArray(info.size)
                 buf.position(info.offset); buf.get(bytes)
                 var flags = 0
-                if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) { flags = FLAG_CONFIG; config = bytes }
+                if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) flags = FLAG_CONFIG
                 if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) flags = flags or FLAG_KEY
                 synchronized(this) {
-                    client?.let { out ->
-                        if (!writeFrame(out, bytes, info.presentationTimeUs, flags)) {
-                            runCatching { out.close() }
-                            client = null
-                        }
-                    }
+                    if (codec !== enc) return@synchronized
+                    if (flags and FLAG_CONFIG != 0) config = bytes
+                    if (client != null) enqueue(Frame(bytes, info.presentationTimeUs, flags))
                 }
             }
-            enc.releaseOutputBuffer(index, false)
+            runCatching { enc.releaseOutputBuffer(index, false) }.onFailure { return }
+        }
+    }
+
+    private class Frame(val data: ByteArray, val pts: Long, val flags: Int)
+
+    // Encoder and socket run apart: if Wi-Fi stalls, frames must not pile up
+    // (that's what turns into seconds of lag). When the queue backs up we drop
+    // what's waiting and ask for a key frame, so the Mac jumps to "now".
+    private val queue = java.util.concurrent.LinkedBlockingDeque<Frame>()
+    private var writer: Thread? = null
+
+    private fun enqueue(f: Frame) {
+        if (queue.size >= MAX_QUEUED && f.flags == 0) {
+            queue.removeIf { it.flags and FLAG_CONFIG == 0 }
+            codec?.let { c -> runCatching { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } }
+            return
+        }
+        queue.offer(f)
+        if (writer == null) {
+            writer = Thread({ writeLoop() }, "idroid-mirror-send").apply { isDaemon = true; start() }
+        }
+    }
+
+    private fun writeLoop() {
+        while (running) {
+            val f = runCatching { queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
+            val out = client ?: continue
+            if (!writeFrame(out, f.data, f.pts, f.flags)) {
+                synchronized(this) { if (client === out) { runCatching { out.close() }; client = null } }
+                queue.clear()
+            }
         }
     }
 
@@ -176,6 +248,7 @@ class MirrorService : Service() {
 
     override fun onDestroy() {
         running = false
+        rotationListener?.let { l -> runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(l) } }
         runCatching { server?.close() }
         synchronized(this) { runCatching { client?.close() }; client = null }
         runCatching { display?.release() }
@@ -193,6 +266,7 @@ class MirrorService : Service() {
         private const val NOTIFICATION_ID = 42
         private const val FLAG_CONFIG = 1
         private const val FLAG_KEY = 2
+        private const val MAX_QUEUED = 6
 
         fun stop(context: Context) {
             context.startService(Intent(context, MirrorService::class.java).setAction(ACTION_STOP))

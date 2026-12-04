@@ -78,6 +78,7 @@ class InputControlService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        dimScreen(false)
         instance = null
         socket?.close(1000, null)
         holdWifi(false)
@@ -509,6 +510,32 @@ class InputControlService : AccessibilityService() {
         pointer = null
     }
 
+    private var dimmer: android.view.View? = null
+
+    /**
+     * While mirroring, turns the phone's backlight to the minimum so the user
+     * doesn't watch the same screen twice. A black overlay would end up in the
+     * MediaProjection capture too; a 1px invisible window with a brightness
+     * override only dims the panel, the mirrored pixels stay intact.
+     */
+    fun dimScreen(on: Boolean) {
+        if (!on) {
+            dimmer?.let { runCatching { windowManager.removeView(it) } }
+            dimmer = null
+            return
+        }
+        if (dimmer != null) return
+        val view = android.view.View(this)
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply { screenBrightness = 0.01f; alpha = 0f }
+        runCatching { windowManager.addView(view, params); dimmer = view }
+    }
+
     companion object {
         private const val SCROLL_GAIN = 6f
         private const val SCROLL_IDLE_MS = 60L
@@ -530,6 +557,7 @@ class InputControlService : AccessibilityService() {
         fun mirrorReady(port: Int, key: String, width: Int, height: Int) {
             val service = instance ?: return
             service.main.post {
+                service.dimScreen(true)
                 service.send {
                     put("t", "mirror_ready"); put("port", port); put("key", key)
                     put("w", width); put("h", height)
@@ -539,7 +567,7 @@ class InputControlService : AccessibilityService() {
 
         fun mirrorStopped() {
             val service = instance ?: return
-            service.main.post { service.mirrorInput = false; service.send { put("t", "mirror_stopped") } }
+            service.main.post { service.dimScreen(false); service.mirrorInput = false; service.send { put("t", "mirror_stopped") } }
         }
 
         fun isEnabled(context: android.content.Context): Boolean {

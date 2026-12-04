@@ -112,9 +112,17 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
                 default: break
                 }
             }
-            conn.start(queue: .main)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if !won { conn.cancel() } else if conn !== self.connection { conn.cancel() } }
+            // Same Wi-Fi: the LAN path must win. Tailscale (100.64/10) may relay
+            // through DERP and add a lot of lag, so it only gets a chance after 1.5 s.
+            let delay: Double = Self.isTailscale(addr) ? 1.5 : 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { if !won { conn.start(queue: .main) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay + 5) { if !won { conn.cancel() } else if conn !== self.connection { conn.cancel() } }
         }
+    }
+
+    static func isTailscale(_ addr: String) -> Bool {
+        let p = addr.split(separator: ".").compactMap { Int($0) }
+        return p.count == 4 && p[0] == 100 && (64...127).contains(p[1])
     }
 
     private func receive(_ conn: NWConnection) {
@@ -191,7 +199,32 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
                     parameterSetPointers: pointers, parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &newFormat)
             }
         }
-        if let newFormat { format = newFormat }
+        guard let newFormat else { return }
+        let old = format.map { CMVideoFormatDescriptionGetDimensions($0) }
+        format = newFormat
+        let dims = CMVideoFormatDescriptionGetDimensions(newFormat)
+        if let old, old.width != dims.width || old.height != dims.height {
+            view?.flush()
+            reshape(width: Int(dims.width), height: Int(dims.height))
+        }
+    }
+
+    /// The phone rotated: keep the window's height budget and swap its aspect ratio.
+    private func reshape(width: Int, height: Int) {
+        guard let window, width > 0, height > 0 else { return }
+        let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let current = window.contentLayoutRect.size
+        let longSide = max(current.width, current.height)
+        var scale = longSide / CGFloat(max(width, height))
+        scale = min(scale, visible.width * 0.9 / CGFloat(width), visible.height * 0.9 / CGFloat(height))
+        let size = NSSize(width: CGFloat(width) * scale, height: CGFloat(height) * scale)
+        window.contentAspectRatio = NSSize(width: width, height: height)
+        let oldFrame = window.frame
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        frame.origin = NSPoint(x: oldFrame.midX - frame.width / 2, y: oldFrame.midY - frame.height / 2)
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
+        window.setFrame(frame, display: true, animate: true)
     }
 
     static func splitAnnexB(_ data: Data) -> [Data] {
@@ -259,6 +292,8 @@ final class MirrorView: NSView {
         if videoLayer.status == .failed { videoLayer.flush() }
         videoLayer.enqueue(sample)
     }
+
+    func flush() { videoLayer.flush() }
 
     func showMessage(_ text: String) {
         label.stringValue = text
