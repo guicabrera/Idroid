@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +69,7 @@ private fun FolderPicker(current: Triple<String, String, String>?, onPick: (Stri
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun VsCodeScreen(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit, active: Boolean = true, chrome: Boolean = true) {
+fun VsCodeScreen(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit, active: Boolean = true, chrome: Boolean = true, onChange: () -> Unit = {}) {
     val context = LocalContext.current
     val app = context.applicationContext as IdroidApplication
     var url by remember { mutableStateOf<String?>(null) }
@@ -89,8 +90,20 @@ fun VsCodeScreen(device: PeerDevice, pairing: PairingConfig, onBack: () -> Unit,
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             webViewClient = WebViewClient()
-            webChromeClient = WebChromeClient()
         }
+    }
+    // VS Code's title changes when files change, are saved or an extension asks for focus:
+    // a change while the tab is hidden marks it in the tab row.
+    val change by rememberUpdatedState(onChange)
+    DisposableEffect(web) {
+        var last: String? = null
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (last != null && title != last) change()
+                last = title
+            }
+        }
+        onDispose { }
     }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
     // Back walks VS Code's own history first, then closes the tab.

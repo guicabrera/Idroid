@@ -181,6 +181,7 @@ fun TerminalScreen(
     onOpenSsh: ((CommandCatalog) -> Unit)? = null,
     chrome: Boolean = true,
     onOpenCopilot: (() -> Unit)? = null,
+    onOutput: () -> Unit = {},
 ) {
     // Several tabs stay composed at once (TerminalTabs): only the visible one handles Back.
     BackHandler(enabled = active, onBack = onBack)
@@ -230,7 +231,7 @@ fun TerminalScreen(
         val run = Entry.Run(label, cwd)
         entries += run
         return runCatching {
-            api.execCommand(pairing, device.id, request.copy(cwd = cwd)) { chunk -> run.output += chunk }
+            api.execCommand(pairing, device.id, request.copy(cwd = cwd)) { chunk -> run.output += chunk; onOutput() }
         }.fold(
             onSuccess = { result ->
                 run.exit = result.exit

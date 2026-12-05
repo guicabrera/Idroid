@@ -2,7 +2,14 @@ package com.idroid.app.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
@@ -65,13 +72,20 @@ import com.idroid.app.data.PairingConfig
 import com.idroid.app.data.PeerDevice
 import kotlinx.coroutines.launch
 
-private sealed interface TermTab {
-    val id: Int
-    val title: String
-    class Shell(override val id: Int, override val title: String) : TermTab
-    class Ssh(override val id: Int, override val title: String, val catalog: CommandCatalog) : TermTab
-    class VsCode(override val id: Int, override val title: String) : TermTab
-    class Copilot(override val id: Int, override val title: String, val startNew: Boolean) : TermTab
+/** What a tab shows next to its title: working, or something waiting for you. */
+enum class TabStatus { NONE, BUSY, ATTENTION }
+
+private sealed class TermTab(val id: Int, title: String) {
+    /** Renamable (long press on the tab). */
+    var title by mutableStateOf(title)
+    /** Live status the screen reports. */
+    var status by mutableStateOf(TabStatus.NONE)
+    /** Something finished or changed while the tab was hidden; cleared when it's shown. */
+    var unread by mutableStateOf(false)
+    class Shell(id: Int, title: String) : TermTab(id, title)
+    class Ssh(id: Int, title: String, val catalog: CommandCatalog) : TermTab(id, title)
+    class VsCode(id: Int, title: String) : TermTab(id, title)
+    class Copilot(id: Int, title: String, val startNew: Boolean) : TermTab(id, title)
 }
 
 /**
@@ -80,6 +94,7 @@ private sealed interface TermTab {
  * stays composed while hidden, so commands keep running and SSH sessions stay
  * connected; hidden tabs sit transparent under the visible one.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TerminalTabs(
     device: PeerDevice,
@@ -142,6 +157,37 @@ fun TerminalTabs(
         nextId++
     }
 
+    var renaming by remember { mutableStateOf<TermTab?>(null) }
+    renaming?.let { tab ->
+        var text by remember(tab.id) { mutableStateOf(tab.title) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Renomear aba") },
+            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = { text.trim().takeIf { it.isNotEmpty() }?.let { tab.title = it }; renaming = null }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancelar") } },
+        )
+    }
+
+    /** A screen reports its status; finishing work while hidden leaves the tab marked. */
+    fun report(tab: TermTab, status: TabStatus) {
+        if (tab.id != selected || !visible) {
+            if (status == TabStatus.ATTENTION || (tab.status == TabStatus.BUSY && status == TabStatus.NONE)) tab.unread = true
+        }
+        tab.status = status
+    }
+
+    /** Hidden content changed (e.g. VS Code's title): mark it to look at later. */
+    fun changed(tab: TermTab) {
+        if (tab.id != selected || !visible) tab.unread = true
+    }
+
+    LaunchedEffect(selected, visible) {
+        if (visible) tabs.firstOrNull { it.id == selected }?.unread = false
+    }
+
     fun close(tab: TermTab) {
         val index = tabs.indexOf(tab)
         tabs.remove(tab)
@@ -174,7 +220,13 @@ fun TerminalTabs(
                             selected = tab.id == selected,
                             onClick = { selected = tab.id },
                             text = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    Modifier.combinedClickable(
+                                        onClick = { selected = tab.id },
+                                        onLongClick = { renaming = tab },
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Icon(
                                         when (tab) {
                                             is TermTab.Ssh -> Icons.Filled.Computer
@@ -184,7 +236,8 @@ fun TerminalTabs(
                                         },
                                         null, Modifier.size(16.dp),
                                     )
-                                    Text(" ${tab.title}", fontSize = 13.sp)
+                                    Text(" ${tab.title}", fontSize = 13.sp, maxLines = 1)
+                                    TabStatusMark(tab.status, tab.unread)
                                     IconButton(onClick = { close(tab) }, modifier = Modifier.size(28.dp)) {
                                         Icon(Icons.Filled.Close, "Close ${tab.title}", Modifier.size(14.dp))
                                     }
@@ -249,13 +302,18 @@ fun TerminalTabs(
                                 onOpenSsh = ::addSsh,
                                 chrome = !fullscreen,
                                 onOpenCopilot = ::addCopilot,
+                                onOutput = { changed(tab) },
                             )
                             is TermTab.Ssh -> SshScreen(device, pairing, tab.catalog, onBack = onHome, active = active, chrome = !fullscreen)
                             is TermTab.Copilot -> CopilotScreen(
                                 device, pairing, onBack = onHome, active = active,
                                 startNew = tab.startNew, chrome = !fullscreen,
+                                onStatus = { report(tab, it) },
                             )
-                            is TermTab.VsCode -> VsCodeScreen(device, pairing, onBack = onHome, active = active, chrome = !fullscreen)
+                            is TermTab.VsCode -> VsCodeScreen(
+                                device, pairing, onBack = onHome, active = active, chrome = !fullscreen,
+                                onChange = { changed(tab) },
+                            )
                         }
                     }
                 }
@@ -273,4 +331,14 @@ fun TerminalTabs(
     }
     // Registered after the tabs, so it takes Back before them.
     BackHandler(enabled = visible && fullscreen) { fullscreen = false }
+}
+
+/** Spinner while working; a colored dot when something waits (red) or is new (accent). */
+@Composable
+private fun TabStatusMark(status: TabStatus, unread: Boolean) {
+    when {
+        status == TabStatus.ATTENTION -> Box(Modifier.padding(start = 6.dp).size(8.dp).background(MaterialTheme.colorScheme.error, CircleShape))
+        status == TabStatus.BUSY -> CircularProgressIndicator(Modifier.padding(start = 6.dp).size(10.dp), strokeWidth = 1.5.dp)
+        unread -> Box(Modifier.padding(start = 6.dp).size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+    }
 }

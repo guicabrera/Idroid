@@ -199,6 +199,7 @@ fun CopilotScreen(
     active: Boolean = true,
     startNew: Boolean = false,
     chrome: Boolean = true,
+    onStatus: (TabStatus) -> Unit = {},
 ) {
     BackHandler(enabled = active, onBack = onBack)
     val app = LocalContext.current.applicationContext as IdroidApplication
@@ -326,6 +327,12 @@ fun CopilotScreen(
         if (count > 0) listState.animateScrollToItem(count - 1)
     }
     val busy = chat?.status == "running" || chat?.status == "awaiting_permission" || chat?.status == "starting"
+    val tabStatus = when {
+        !chat?.permissions.isNullOrEmpty() || !chat?.questions.isNullOrEmpty() || chat?.status == "awaiting_permission" -> TabStatus.ATTENTION
+        busy -> TabStatus.BUSY
+        else -> TabStatus.NONE
+    }
+    LaunchedEffect(tabStatus) { onStatus(tabStatus) }
 
     fun send() {
         val text = inputState.text.toString().trim()
