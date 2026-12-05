@@ -243,7 +243,10 @@ module.exports = class IdroidBridge extends Plugin {
     if (req.method === "POST" && url.pathname === "/resume") {
       // Reopens a saved agent chat the way the Copilot Navigator does; Copilot
       // makes it the active chat on the Mac too.
-      const chat = (await this.history()).find((c) => c.path === body.path);
+      // The Mac's command runner hands the body over as an argument, which macOS
+      // decomposes (NFD): "relações" no longer equals the vault's NFC path.
+      const wanted = String(body.path || "").normalize("NFC");
+      const chat = (await this.history()).find((c) => c.path.normalize("NFC") === wanted);
       if (!chat) return this.json(res, 404, { error: "saved chat not found" });
       await this.app.plugins.plugins.copilot.loadChatById(chat.path);
       this.watch();

@@ -415,8 +415,9 @@ fun CopilotScreen(
                                     scope.launch {
                                         runCatching { post("/resume", "path" to c.path) }
                                             .onSuccess { r ->
-                                                runCatching { json.decodeFromString<Map<String, String>>(r.jsonLine())["session"] }
-                                                    .getOrNull()?.let { newChat = false; sessionId = it; reload++ }
+                                                val answer = runCatching { json.decodeFromString<Map<String, String>>(r.jsonLine()) }.getOrNull()
+                                                answer?.get("session")?.let { newChat = false; sessionId = it; reload++ }
+                                                    ?: run { error = "Couldn't open that chat: " + (answer?.get("error") ?: r.take(200)) }
                                                 showHistory = false
                                             }
                                             .onFailure { error = it.message }
