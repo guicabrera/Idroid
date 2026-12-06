@@ -20,6 +20,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -101,12 +104,16 @@ data class OrchGate(
 )
 
 @Serializable
+data class OrchLink(val from: String, val to: String, val filter: String = "done", val gate: Boolean = false)
+
+@Serializable
 data class OrchState(
     val version: Int = 0,
     val floors: List<OrchFloor> = emptyList(),
     val runs: List<OrchRun> = emptyList(),
     val gates: List<OrchGate> = emptyList(),
     val projects: List<OrchProject> = emptyList(),
+    val links: List<OrchLink> = emptyList(),
 )
 
 private fun String.orchJsonLine(): String =
@@ -134,6 +141,8 @@ private fun statusLabel(status: String, live: String?): String = when {
 }
 
 private const val ALL_FLOORS = "__all__"
+private const val ALL_PROJECTS = "__all_projects__"
+private const val NO_PROJECT = "__none__"
 
 /**
  * Copilot Orchestrator no celular: caixa de entrada (perguntas, permissões e gates),
@@ -159,6 +168,9 @@ fun AgentsScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var floor by remember { mutableStateOf(ALL_FLOORS) }
+    var projectFilter by remember { mutableStateOf(ALL_PROJECTS) }
+    var projectMenu by remember { mutableStateOf(false) }
+    var moveMenu by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
 
@@ -297,10 +309,27 @@ fun AgentsScreen(
                     TextButton(onClick = { floor = ALL_FLOORS }) { Text("‹ Floors") }
                     Column(Modifier.weight(1f)) {
                         Text(floor, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            listOfNotNull(projectName(f?.projectId) ?: "Sem projeto", if (f?.paused == true) "pausado" else null).joinToString(" · "),
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (f?.paused == true) Text("pausado", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Box {
+                        OutlinedButton(onClick = { moveMenu = true }) {
+                            Text("Projeto: ${projectName(f?.projectId) ?: "Sem projeto"} ▾", maxLines = 1)
+                        }
+                        DropdownMenu(expanded = moveMenu, onDismissRequest = { moveMenu = false }) {
+                            (listOf(OrchProject(NO_PROJECT, "Sem projeto")) + s?.projects.orEmpty()).forEach { p ->
+                                DropdownMenuItem(
+                                    text = { Text(p.name) },
+                                    onClick = {
+                                        moveMenu = false
+                                        val body = buildJsonObject {
+                                            put("floor", floor)
+                                            if (p.id != NO_PROJECT) put("projectId", p.id)
+                                        }.toString()
+                                        act("Movendo para ${p.name}…", "POST", "/orchestrator/move-floor", body)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -326,8 +355,36 @@ fun AgentsScreen(
             items(inbox, key = { "inbox:" + it.path }) { r -> RunRow(r, highlight = true, onClick = { openRun(r) }) }
 
             if (!inFloor && s != null) {
-                item { Text("Floors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
-                items(s.floors, key = { "floor:" + it.name }) { f ->
+                item {
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Floors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Box {
+                            OutlinedButton(onClick = { projectMenu = true }) {
+                                Text(
+                                    when (projectFilter) {
+                                        ALL_PROJECTS -> "Todos os projetos ▾"
+                                        NO_PROJECT -> "Sem projeto ▾"
+                                        else -> (projectName(projectFilter) ?: "Projeto") + " ▾"
+                                    },
+                                    maxLines = 1,
+                                )
+                            }
+                            DropdownMenu(expanded = projectMenu, onDismissRequest = { projectMenu = false }) {
+                                (listOf(OrchProject(ALL_PROJECTS, "Todos os projetos"), OrchProject(NO_PROJECT, "Sem projeto")) + s.projects).forEach { p ->
+                                    DropdownMenuItem(text = { Text(p.name) }, onClick = { projectFilter = p.id; projectMenu = false })
+                                }
+                            }
+                        }
+                    }
+                }
+                val shownFloors = s.floors.filter {
+                    when (projectFilter) {
+                        ALL_PROJECTS -> true
+                        NO_PROJECT -> it.projectId == null
+                        else -> it.projectId == projectFilter
+                    }
+                }
+                items(shownFloors, key = { "floor:" + it.name }) { f ->
                     val mine = allRuns.filter { it.floor == f.name }
                     Card(Modifier.fillMaxWidth().clickable { floor = f.name }) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -350,26 +407,36 @@ fun AgentsScreen(
                         }
                     }
                 }
-                if (s.floors.isEmpty()) item {
+                if (shownFloors.isEmpty()) item {
                     Text("Nenhum floor ainda. Toque em + para criar um chat num floor.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
             if (inFloor) {
                 val orchestrators = runs.filter { it.role == "orchestrator" }
-                val childrenOf = { r: OrchRun -> runs.filter { it.parent == key(r.path) } }
+                val links = s?.links.orEmpty()
+                val linked = { a: String, b: String -> links.any { (it.from == a && it.to == b) || (it.from == b && it.to == a) } }
+                val titleOf = { path: String -> runs.firstOrNull { it.path == path }?.title ?: key(path) }
+                val connText = { r: OrchRun ->
+                    val out = links.filter { it.from == r.path }.map { "→ ${titleOf(it.to)}" + if (it.gate) " 🔒" else "" }
+                    val inc = links.filter { it.to == r.path }.map { "← ${titleOf(it.from)}" }
+                    (out + inc).joinToString("  ").ifBlank { null }
+                }
+                val childrenOf = { r: OrchRun ->
+                    runs.filter { it.role != "orchestrator" && (it.parent == key(r.path) || linked(r.path, it.path)) }
+                }
                 val nested = orchestrators.flatMap(childrenOf).map { it.path }.toSet()
                 val others = runs.filter { it.role != "orchestrator" && it.path !in nested }.sortedByDescending { it.updated ?: "" }
                 if (orchestrators.isNotEmpty()) item {
                     Text("Orquestradores", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
                 }
                 orchestrators.forEach { o ->
-                    item(key = "orch:" + o.path) { RunRow(o, highlight = false, onClick = { openRun(o) }) }
+                    item(key = "orch:" + o.path) { RunRow(o, highlight = false, onClick = { openRun(o) }, connections = connText(o)) }
                     childrenOf(o).forEach { c ->
-                        item(key = "child:" + c.path) {
+                        item(key = "child:" + o.path + ":" + c.path) {
                             Row {
                                 Text("↳", Modifier.padding(start = 12.dp, end = 6.dp, top = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Column(Modifier.weight(1f)) { RunRow(c, highlight = false, onClick = { openRun(c) }) }
+                                Column(Modifier.weight(1f)) { RunRow(c, highlight = false, onClick = { openRun(c) }, connections = connText(c)) }
                             }
                         }
                     }
@@ -377,7 +444,7 @@ fun AgentsScreen(
                 if (others.isNotEmpty()) item {
                     Text("Chats", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
                 }
-                items(others, key = { it.path }) { r -> RunRow(r, highlight = false, onClick = { openRun(r) }) }
+                items(others, key = { it.path }) { r -> RunRow(r, highlight = false, onClick = { openRun(r) }, connections = connText(r)) }
                 if (runs.isEmpty()) item {
                     Text("Nenhum chat neste floor. Toque em + para criar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -387,7 +454,7 @@ fun AgentsScreen(
 }
 
 @Composable
-private fun RunRow(r: OrchRun, highlight: Boolean, onClick: () -> Unit) {
+private fun RunRow(r: OrchRun, highlight: Boolean, onClick: () -> Unit, connections: String? = null) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = if (highlight) CardDefaults.cardColors(containerColor = Color(0x22F97316)) else CardDefaults.cardColors(),
@@ -402,6 +469,7 @@ private fun RunRow(r: OrchRun, highlight: Boolean, onClick: () -> Unit) {
                         .joinToString(" · "),
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 )
+                if (!connections.isNullOrBlank()) Text(connections, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 2)
             }
             Text(if (r.sessionId == null) "Reabrir" else "Abrir", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
         }
