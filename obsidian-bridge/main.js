@@ -463,6 +463,34 @@ module.exports = class IdroidBridge extends Plugin {
           }
           return this.json(res, 200, { ok: true });
         }
+        case "POST /orchestrator/connect": {
+          if (!api.connect) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          const toRun = String(body.to_run || "");
+          const reason = String(body.reason || "").trim();
+          const direction = body.direction === undefined ? "to" : body.direction;
+          const carries = body.carries === undefined ? "results" : body.carries;
+          if (!run || !toRun || !reason) return this.json(res, 400, { error: "run, to_run e reason são obrigatórios." });
+          if (!["to", "from", "both"].includes(direction)) return this.json(res, 400, { error: 'direction deve ser "to", "from" ou "both".' });
+          if (!["results", "messages"].includes(carries)) return this.json(res, 400, { error: 'carries deve ser "results" ou "messages".' });
+          try {
+            return this.json(res, 200, { ok: true, result: await api.connect(run, { toRun, direction, carries, reason }) });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/disconnect": {
+          if (!api.disconnect) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          const toRun = String(body.to_run || "");
+          const reason = String(body.reason || "").trim() || "pedido pelo celular";
+          if (!run || !toRun) return this.json(res, 400, { error: "run e to_run são obrigatórios." });
+          try {
+            return this.json(res, 200, { ok: true, result: await api.disconnect(run, toRun, reason) });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
         case "POST /orchestrator/compact": {
           if (!api.compact) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
           const run = String(body.run || "");
