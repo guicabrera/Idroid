@@ -142,7 +142,7 @@ module.exports = class IdroidBridge extends Plugin {
   orchestratorSignature() {
     try {
       const api = this.orchestrator();
-      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}:${r.hibernated ? 1 : 0}:${typeof r.contextPct === "number" ? r.contextPct : ""}:${r.sessions || 1}`).join("|")
+      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}:${r.hibernated ? 1 : 0}:${typeof r.contextPct === "number" ? r.contextPct : ""}:${r.sessions || 1}:${r.totalCostUsd || 0}`).join("|")
         + "#" + api.pendingGates().map((g) => g.id).join(",");
     } catch (_) {
       return "";
@@ -164,6 +164,12 @@ module.exports = class IdroidBridge extends Plugin {
       // Contrato fixo (C/C2): % de contexto da sessão viva (null se desconhecido) e quantas sessões o run já teve.
       contextPct: typeof r.contextPct === "number" ? r.contextPct : null,
       sessions: typeof r.sessions === "number" && r.sessions > 0 ? r.sessions : 1,
+      // ADR-0011 do orquestrador: custo estimado (US$) e orçamento; plugin antigo → 0/null.
+      tokensIn: typeof r.tokensIn === "number" ? r.tokensIn : 0,
+      tokensOut: typeof r.tokensOut === "number" ? r.tokensOut : 0,
+      costUsd: typeof r.costUsd === "number" ? r.costUsd : 0,
+      totalCostUsd: typeof r.totalCostUsd === "number" ? r.totalCostUsd : (typeof r.costUsd === "number" ? r.costUsd : 0),
+      budgetUsd: typeof r.budgetUsd === "number" && r.budgetUsd > 0 ? r.budgetUsd : null,
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
