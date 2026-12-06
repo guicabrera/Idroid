@@ -15,8 +15,8 @@ android {
         // ADR-0002 and lets downloads use the modern MediaStore.Downloads API.
         minSdk = 29
         targetSdk = 35
-        versionCode = 51
-        versionName = "0.26.2"
+        versionCode = 52
+        versionName = "0.26.3"
     }
 
     buildTypes {
