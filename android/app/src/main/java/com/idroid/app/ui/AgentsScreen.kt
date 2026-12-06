@@ -234,13 +234,33 @@ fun AgentsScreen(
     if (creating) {
         var title by remember { mutableStateOf("") }
         var prompt by remember { mutableStateOf("") }
-        var target by remember { mutableStateOf(if (floor == ALL_FLOORS) (state?.floors?.firstOrNull()?.name ?: "Geral") else floor) }
+        var role by remember { mutableStateOf("worker") }
+        var roleMenu by remember { mutableStateOf(false) }
+        var floorMenu by remember { mutableStateOf(false) }
+        val floorNames = state?.floors?.map { it.name }.orEmpty()
+        var target by remember { mutableStateOf(if (floor == ALL_FLOORS) (floorNames.firstOrNull() ?: "Geral") else floor) }
         AlertDialog(
             onDismissRequest = { creating = false },
-            title = { Text("Novo chat no floor") },
+            title = { Text(if (floor == ALL_FLOORS) "Novo chat" else "Novo chat em $floor") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(target, { target = it }, label = { Text("Floor") }, singleLine = true)
+                    if (floor == ALL_FLOORS) {
+                        Box {
+                            OutlinedButton(onClick = { floorMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("Floor: $target ▾", maxLines = 1) }
+                            DropdownMenu(expanded = floorMenu, onDismissRequest = { floorMenu = false }) {
+                                floorNames.forEach { n -> DropdownMenuItem(text = { Text(n) }, onClick = { target = n; floorMenu = false }) }
+                            }
+                        }
+                    }
+                    Box {
+                        OutlinedButton(onClick = { roleMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (role == "orchestrator") "Papel: 🧭 Orquestrador ▾" else "Papel: Executor ▾", maxLines = 1)
+                        }
+                        DropdownMenu(expanded = roleMenu, onDismissRequest = { roleMenu = false }) {
+                            DropdownMenuItem(text = { Text("Executor — faz o trabalho") }, onClick = { role = "worker"; roleMenu = false })
+                            DropdownMenuItem(text = { Text("🧭 Orquestrador — pode abrir outros chats") }, onClick = { role = "orchestrator"; roleMenu = false })
+                        }
+                    }
                     OutlinedTextField(title, { title = it }, label = { Text("Título (opcional)") }, singleLine = true)
                     OutlinedTextField(prompt, { prompt = it }, label = { Text("Primeira mensagem (opcional)") }, minLines = 3)
                 }
@@ -248,13 +268,17 @@ fun AgentsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     creating = false
+                    val name = title.trim().ifEmpty { if (role == "orchestrator") "Orquestrador" else "Chat do celular" }
+                    val projectId = state?.floors?.firstOrNull { it.name == target }?.projectId
                     val body = buildJsonObject {
                         put("floor", target.trim().ifEmpty { "Geral" })
-                        put("title", title.trim().ifEmpty { "Chat do celular" })
+                        put("title", name)
+                        put("role", role)
+                        if (projectId != null) put("projectId", projectId)
                         if (prompt.isNotBlank()) put("prompt", prompt.trim())
                     }.toString()
                     act("Criando chat…", "POST", "/orchestrator/spawn", body) { answer ->
-                        json.parseToJsonElementSafe(answer.orchJsonLine())?.let { onOpenChat(it, title.trim().ifEmpty { "Chat do celular" }) }
+                        json.parseToJsonElementSafe(answer.orchJsonLine())?.let { onOpenChat(it, name) }
                     }
                 }) { Text("Criar") }
             },
@@ -331,6 +355,11 @@ fun AgentsScreen(
                             }
                         }
                     }
+                }
+            }
+            if (inFloor) item {
+                Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth(), enabled = busy == null) {
+                    Text("+ Novo chat neste floor")
                 }
             }
             if (inbox.isNotEmpty() || gates.isNotEmpty()) item {
@@ -431,12 +460,12 @@ fun AgentsScreen(
                     Text("Orquestradores", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
                 }
                 orchestrators.forEach { o ->
-                    item(key = "orch:" + o.path) { RunRow(o, highlight = false, onClick = { openRun(o) }, connections = connText(o)) }
+                    item(key = "orch:" + o.path) { RunRow(o, highlight = false, onClick = { openRun(o) }, connections = connText(o), onSetRole = { role -> act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", o.path); put("role", role) }.toString()) }) }
                     childrenOf(o).forEach { c ->
                         item(key = "child:" + o.path + ":" + c.path) {
                             Row {
                                 Text("↳", Modifier.padding(start = 12.dp, end = 6.dp, top = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Column(Modifier.weight(1f)) { RunRow(c, highlight = false, onClick = { openRun(c) }, connections = connText(c)) }
+                                Column(Modifier.weight(1f)) { RunRow(c, highlight = false, onClick = { openRun(c) }, connections = connText(c), onSetRole = { role -> act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", c.path); put("role", role) }.toString()) }) }
                             }
                         }
                     }
@@ -444,7 +473,7 @@ fun AgentsScreen(
                 if (others.isNotEmpty()) item {
                     Text("Chats", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
                 }
-                items(others, key = { it.path }) { r -> RunRow(r, highlight = false, onClick = { openRun(r) }, connections = connText(r)) }
+                items(others, key = { it.path }) { r -> RunRow(r, highlight = false, onClick = { openRun(r) }, connections = connText(r), onSetRole = { role -> act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", r.path); put("role", role) }.toString()) }) }
                 if (runs.isEmpty()) item {
                     Text("Nenhum chat neste floor. Toque em + para criar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -454,7 +483,14 @@ fun AgentsScreen(
 }
 
 @Composable
-private fun RunRow(r: OrchRun, highlight: Boolean, onClick: () -> Unit, connections: String? = null) {
+private fun RunRow(
+    r: OrchRun,
+    highlight: Boolean,
+    onClick: () -> Unit,
+    connections: String? = null,
+    onSetRole: ((String) -> Unit)? = null,
+) {
+    var menu by remember { mutableStateOf(false) }
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = if (highlight) CardDefaults.cardColors(containerColor = Color(0x22F97316)) else CardDefaults.cardColors(),
@@ -470,6 +506,16 @@ private fun RunRow(r: OrchRun, highlight: Boolean, onClick: () -> Unit, connecti
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 )
                 if (!connections.isNullOrBlank()) Text(connections, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 2)
+            }
+            if (onSetRole != null) Box {
+                TextButton(onClick = { menu = true }) { Text("⋮") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (r.role == "orchestrator") {
+                        DropdownMenuItem(text = { Text("Tornar executor") }, onClick = { menu = false; onSetRole("worker") })
+                    } else {
+                        DropdownMenuItem(text = { Text("🧭 Tornar orquestrador") }, onClick = { menu = false; onSetRole("orchestrator") })
+                    }
+                }
             }
             Text(if (r.sessionId == null) "Reabrir" else "Abrir", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
         }

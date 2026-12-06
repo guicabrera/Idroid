@@ -363,6 +363,9 @@ module.exports = class IdroidBridge extends Plugin {
           // Orchestrator mais antigo (antes do Cmd+R) só tem setFloorProject.
           await (api.moveFloorToProject || api.setFloorProject)(String(body.floor), body.projectId ? String(body.projectId) : null);
           return this.json(res, 200, {});
+        case "POST /orchestrator/role":
+          await api.setRole(String(body.run), body.role === "orchestrator" ? "orchestrator" : "worker");
+          return this.json(res, 200, {});
         case "POST /orchestrator/pause":
           await api.setFloorPaused(String(body.floor), !!body.paused);
           return this.json(res, 200, {});
