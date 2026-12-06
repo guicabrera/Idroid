@@ -137,13 +137,14 @@ module.exports = class IdroidBridge extends Plugin {
     const runs = api.listRuns().map((r) => ({
       path: r.path, title: r.title, status: r.status, floor: r.floor, live: r.live || null,
       sessionId: r.live ? r.sessionId : null, updated: r.updated || null, agent: r.agent || null,
+      role: r.role || "worker", projectId: r.projectId || null,
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
       const mine = runs.filter((r) => r.floor === name);
       const count = (st) => mine.filter((r) => r.status === st).length;
       return {
-        name, paused: !!api.isFloorPaused?.(name), total: mine.length,
+        name, paused: !!api.isFloorPaused?.(name), total: mine.length, projectId: api.floorProject?.(name) || null,
         running: count("running"), waiting: mine.filter((r) => r.status === "needs-input" || r.live === "awaiting_permission").length,
         done: count("done"), failed: count("failed"),
       };
@@ -153,7 +154,9 @@ module.exports = class IdroidBridge extends Plugin {
       id: g.id, from: g.from, to: g.to, fromTitle: title(g.from), toTitle: title(g.to),
       text: g.text.split("\n").slice(1).join("\n").trim(), createdAt: g.createdAt,
     }));
-    return { version: this.version, floors, runs, gates };
+    let projects = [];
+    try { projects = this.projects(this.copilot()); } catch (_) { projects = []; }
+    return { version: this.version, floors, runs, gates, projects };
   }
 
   copilot() {
@@ -348,8 +351,10 @@ module.exports = class IdroidBridge extends Plugin {
           const run = await api.spawnChat({
             title: String(body.title || "Chat do celular"), prompt: body.prompt ? String(body.prompt) : undefined,
             floor: String(body.floor || "Geral"),
+            projectId: body.projectId ? String(body.projectId) : undefined,
+            role: body.role === "orchestrator" ? "orchestrator" : undefined,
           });
-          const pen = this.app.plugins.plugins["pen-notes"]?.api;
+          const pen = body.addCard === false ? null : this.app.plugins.plugins["pen-notes"]?.api;
           if (pen) await pen.addAgentToFloor(String(body.floor || "Geral"), { title: String(body.title || "Chat do celular"), runPath: run });
           return this.json(res, 200, { run, session: api.getRun(run)?.sessionId || null });
         }
