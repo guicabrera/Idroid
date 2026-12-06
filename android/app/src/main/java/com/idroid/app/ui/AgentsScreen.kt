@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -81,6 +82,11 @@ import com.idroid.app.data.LibraryResult
 import com.idroid.app.data.HibernateResult
 import com.idroid.app.data.MemorySettings
 import com.idroid.app.data.OrchHibernate
+import com.idroid.app.data.OrchArchive
+import com.idroid.app.data.ArchiveResult
+import com.idroid.app.data.ArchivedListResult
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Unarchive
 import com.idroid.app.data.OrchLibrary
 import com.idroid.app.data.PairingConfig
 import com.idroid.app.data.PeerDevice
@@ -122,6 +128,7 @@ data class OrchRun(
     val projectId: String? = null,
     val parent: String? = null,
     val hibernated: Boolean = false,
+    val archived: Boolean = false,
 )
 
 @Serializable
@@ -229,6 +236,11 @@ fun AgentsScreen(
     var configOpen by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    var archiveAsk by remember { mutableStateOf<ArchiveAsk?>(null) }
+    var showArchived by remember { mutableStateOf(false) }
+    var archivedList by remember { mutableStateOf<ArchivedListResult?>(null) }
+    var archivedReload by remember { mutableIntStateOf(0) }
+    var notice by remember { mutableStateOf<String?>(null) }
 
     suspend fun call(method: String, path: String, body: String? = null): String {
         val out = StringBuilder()
@@ -273,6 +285,61 @@ fun AgentsScreen(
                 .onFailure { error = it.message }
             busy = null
         }
+    }
+
+    fun archive(ask: ArchiveAsk) {
+        busy = "Arquivando “${ask.title}”…"
+        notice = null
+        scope.launch {
+            val body = if (ask.floor) OrchArchive.floorBody(ask.target) else OrchArchive.runBody(ask.target)
+            runCatching { OrchArchive.parse(call("POST", "/orchestrator/archive", body)) }
+                .onSuccess { res ->
+                    error = OrchArchive.message(res)
+                    if (res == ArchiveResult.Ok) {
+                        notice = "“${ask.title}” arquivado. Veja em Arquivados."
+                        if (ask.floor && floor == ask.target) floor = ALL_FLOORS
+                        reload++; archivedReload++
+                    }
+                }
+                .onFailure { error = it.message }
+            busy = null
+        }
+    }
+
+    fun restore(path: String, title: String) {
+        busy = "Restaurando “$title”…"
+        notice = null
+        scope.launch {
+            runCatching { OrchArchive.parse(call("POST", "/orchestrator/restore", OrchArchive.restoreBody(path)), "não foi possível restaurar") }
+                .onSuccess { res ->
+                    error = OrchArchive.message(res)
+                    if (res == ArchiveResult.Ok) { notice = "“$title” restaurado."; reload++; archivedReload++ }
+                }
+                .onFailure { error = it.message }
+            busy = null
+        }
+    }
+
+    LaunchedEffect(showArchived, archivedReload) {
+        if (!showArchived) return@LaunchedEffect
+        archivedList = null
+        archivedList = runCatching { OrchArchive.parseList(call("GET", "/orchestrator/archived")) }
+            .getOrElse { ArchivedListResult.Failed(it.message ?: "falha ao carregar os arquivados") }
+    }
+
+    archiveAsk?.let { ask ->
+        AlertDialog(
+            onDismissRequest = { archiveAsk = null },
+            title = { Text(if (ask.floor) "Arquivar o floor?" else "Arquivar o chat?") },
+            text = {
+                Text(
+                    if (ask.floor) "“${ask.title}” e todos os seus chats serão hibernados e movidos para _archive. Dá para restaurar em Arquivados."
+                    else "“${ask.title}” será hibernado e movido para _archive. Dá para restaurar em Arquivados.",
+                )
+            },
+            confirmButton = { Button(onClick = { archiveAsk = null; archive(ask) }, enabled = busy == null) { Text("Arquivar") } },
+            dismissButton = { TextButton(onClick = { archiveAsk = null }) { Text("Cancelar") } },
+        )
     }
 
     fun reopen(run: OrchRun) {
@@ -578,23 +645,26 @@ fun AgentsScreen(
         topBar = {
             if (chrome) TopAppBar(
                 navigationIcon = {
-                    if (floor != ALL_FLOORS) IconButton(onClick = { floor = ALL_FLOORS }) {
+                    if (showArchived) IconButton(onClick = { showArchived = false }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar aos agentes")
+                    } else if (floor != ALL_FLOORS) IconButton(onClick = { floor = ALL_FLOORS }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar aos floors")
                     }
                 },
                 title = {
                     Column {
                         Text(
-                            if (floor == ALL_FLOORS) "Agentes" else floor,
+                            if (showArchived) "Arquivados" else if (floor == ALL_FLOORS) "Agentes" else floor,
                             style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         busy?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1) }
                     }
                 },
                 actions = {
+                    if (!showArchived) IconButton(onClick = { showArchived = true }) { Icon(Icons.Outlined.Archive, "Arquivados") }
                     IconButton(onClick = { configOpen = true }) { Icon(Icons.Filled.Settings, "Configurar") }
                     val f = state?.floors?.firstOrNull { it.name == floor }
-                    if (f != null) {
+                    if (f != null && !showArchived) {
                         IconButton(onClick = {
                             val body = buildJsonObject { put("floor", f.name); put("paused", !f.paused) }.toString()
                             act(if (f.paused) "Retomando…" else "Pausando…", "POST", "/orchestrator/pause", body)
@@ -604,13 +674,28 @@ fun AgentsScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!showArchived) ExtendedFloatingActionButton(
                 onClick = { if (busy == null) creating = true },
                 icon = { Icon(Icons.Filled.Add, null) },
                 text = { Text(if (floor == ALL_FLOORS) "Novo chat" else "Novo chat aqui") },
             )
         },
     ) { padding ->
+        if (showArchived) {
+            BackHandler(enabled = active) { showArchived = false }
+            ArchivedPane(
+                list = archivedList,
+                busy = busy,
+                error = error,
+                notice = notice,
+                showBack = !chrome,
+                onBack = { showArchived = false },
+                onRetry = { archivedReload++ },
+                onRestore = { path, title -> restore(path, title) },
+                modifier = Modifier.fillMaxSize().padding(padding),
+            )
+            return@Scaffold
+        }
         val s = state
         val allRuns = s?.runs.orEmpty()
         val inFloor = floor != ALL_FLOORS
@@ -626,6 +711,7 @@ fun AgentsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             error?.let { item { ErrorBanner(it) } }
+            if (error == null) notice?.let { item { NoticeBanner(it) { notice = null } } }
             if (s == null && error == null) item {
                 Text("Conectando ao Mac…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
             }
@@ -658,6 +744,11 @@ fun AgentsScreen(
                         }
                     }
                     if (f?.paused == true) AssistChip(onClick = {}, label = { Text("Pausado") }, leadingIcon = { Icon(Icons.Filled.Pause, null, Modifier.size(18.dp)) })
+                    AssistChip(
+                        onClick = { if (busy == null) archiveAsk = ArchiveAsk(floor = true, target = floor, title = floor) },
+                        label = { Text("Arquivar floor") },
+                        leadingIcon = { Icon(Icons.Outlined.Archive, null, Modifier.size(18.dp)) },
+                    )
                 }
             }
 
@@ -687,6 +778,12 @@ fun AgentsScreen(
                 item {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { SectionHeader("Floors", null) }
+                        if (!chrome) AssistChip(
+                            onClick = { showArchived = true },
+                            label = { Text("Arquivados") },
+                            leadingIcon = { Icon(Icons.Outlined.Archive, null, Modifier.size(18.dp)) },
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
                         Box {
                             AssistChip(
                                 onClick = { projectMenu = true },
@@ -761,6 +858,7 @@ fun AgentsScreen(
                 val setRole = { r: OrchRun -> { role: String ->
                     act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", r.path); put("role", role) }.toString())
                 } }
+                val askArchive = { r: OrchRun -> { if (busy == null) archiveAsk = ArchiveAsk(floor = false, target = r.path, title = r.title) } }
                 val childrenOf = { r: OrchRun ->
                     runs.filter { it.role != "orchestrator" && (it.parent == key(r.path) || linked(r.path, it.path)) }
                 }
@@ -768,18 +866,18 @@ fun AgentsScreen(
                 val others = runs.filter { it.role != "orchestrator" && it.path !in nested }.sortedByDescending { it.updated ?: "" }
                 if (orchestrators.isNotEmpty()) item { SectionHeader("Orquestradores", orchestrators.size) }
                 orchestrators.forEach { o ->
-                    item(key = "orch:" + o.path) { RunRow(o, onClick = { openRun(o) }, connections = connText(o), onSetRole = setRole(o), onHibernate = { hibernate(o) }, onReopen = { reopen(o) }) }
+                    item(key = "orch:" + o.path) { RunRow(o, onClick = { openRun(o) }, connections = connText(o), onSetRole = setRole(o), onHibernate = { hibernate(o) }, onReopen = { reopen(o) }, onArchive = askArchive(o)) }
                     childrenOf(o).forEach { c ->
                         item(key = "child:" + o.path + ":" + c.path) {
                             Row(Modifier.padding(start = 20.dp)) {
                                 Box(Modifier.padding(top = 8.dp, end = 8.dp).width(2.dp).height(48.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                                Box(Modifier.weight(1f)) { RunRow(c, onClick = { openRun(c) }, connections = connText(c), onSetRole = setRole(c), onHibernate = { hibernate(c) }, onReopen = { reopen(c) }) }
+                                Box(Modifier.weight(1f)) { RunRow(c, onClick = { openRun(c) }, connections = connText(c), onSetRole = setRole(c), onHibernate = { hibernate(c) }, onReopen = { reopen(c) }, onArchive = askArchive(c)) }
                             }
                         }
                     }
                 }
                 if (others.isNotEmpty()) item { SectionHeader("Chats", others.size) }
-                items(others, key = { it.path }) { r -> RunRow(r, onClick = { openRun(r) }, connections = connText(r), onSetRole = setRole(r), onHibernate = { hibernate(r) }, onReopen = { reopen(r) }) }
+                items(others, key = { it.path }) { r -> RunRow(r, onClick = { openRun(r) }, connections = connText(r), onSetRole = setRole(r), onHibernate = { hibernate(r) }, onReopen = { reopen(r) }, onArchive = askArchive(r)) }
                 if (runs.isEmpty()) item { EmptyHint("Nenhum chat neste floor ainda. Toque em “Novo chat aqui”.") }
             }
         }
@@ -854,6 +952,7 @@ private fun RunRow(
     subtitle: String? = null,
     onHibernate: (() -> Unit)? = null,
     onReopen: (() -> Unit)? = null,
+    onArchive: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val color = statusColor(r.status, r.live)
@@ -870,6 +969,7 @@ private fun RunRow(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     CountBadge(statusLabel(r.status, r.live), color)
                     if (orchestrator) CountBadge("orquestrador", Color(0xFF8B5CF6))
+                    if (r.archived) CountBadge("arquivado", Color(0xFF78716C))
                     if (r.hibernated) CountBadge("hibernado", Color(0xFF64748B))
                     else if (r.sessionId == null) CountBadge("fechado", MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -883,6 +983,7 @@ private fun RunRow(
                     DropdownMenuItem(text = { Text(if (r.sessionId == null) "Reabrir chat" else "Abrir chat") }, onClick = { menu = false; onClick() })
                     if (!r.hibernated && onHibernate != null) DropdownMenuItem(text = { Text("Hibernar agora") }, onClick = { menu = false; onHibernate() })
                     if (onReopen != null) DropdownMenuItem(text = { Text("Reabrir") }, onClick = { menu = false; onReopen() })
+                    if (!r.archived && onArchive != null) DropdownMenuItem(text = { Text("Arquivar…") }, onClick = { menu = false; onArchive() })
                     if (orchestrator) {
                         DropdownMenuItem(text = { Text("Tornar executor") }, onClick = { menu = false; onSetRole("worker") })
                     } else {
@@ -902,3 +1003,86 @@ private fun Json.parseToJsonElementSafe(line: String): String? =
         val obj = parseToJsonElement(line) as? kotlinx.serialization.json.JsonObject
         (obj?.get("session") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }.getOrNull()
+
+/** Pending archive confirmation: a run (path) or a whole floor (name). */
+private data class ArchiveAsk(val floor: Boolean, val target: String, val title: String)
+
+@Composable
+private fun NoticeBanner(text: String, onDismiss: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(12.dp), onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+        Text(text, color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+    }
+}
+
+@Composable
+private fun ArchivedPane(
+    list: ArchivedListResult?,
+    busy: String?,
+    error: String?,
+    notice: String?,
+    showBack: Boolean,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onRestore: (path: String, title: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (showBack) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar aos agentes") }
+                Text("Arquivados", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        busy?.let { item { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) } }
+        error?.let { item { ErrorBanner(it) } }
+        if (error == null) notice?.let { item { NoticeBanner(it) {} } }
+        when (list) {
+            null -> item { Text("Carregando arquivados…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp)) }
+            ArchivedListResult.Outdated -> item { ErrorBanner(OrchArchive.OUTDATED_MESSAGE) }
+            is ArchivedListResult.Failed -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ErrorBanner(list.message)
+                    OutlinedButton(onClick = onRetry) { Text("Tentar de novo") }
+                }
+            }
+            is ArchivedListResult.Available -> {
+                val l = list.list
+                item { SectionHeader("Floors arquivados", l.floors.size) }
+                if (l.floors.isEmpty()) item { EmptyHint("Nenhum floor arquivado.") }
+                items(l.floors, key = { "af:" + it.path }) { f ->
+                    ArchivedRow(f.name, listOfNotNull("floor", OrchArchive.shortDate(f.archivedAt)).joinToString(" · "), true, busy == null) { onRestore(f.path, f.name) }
+                }
+                item { SectionHeader("Chats arquivados", l.runs.size) }
+                if (l.runs.isEmpty()) item { EmptyHint("Nenhum chat arquivado.") }
+                items(l.runs, key = { "ar:" + it.path }) { r ->
+                    val title = OrchArchive.runTitle(r)
+                    ArchivedRow(title, listOfNotNull(r.floor.ifBlank { null }, OrchArchive.shortDate(r.archivedAt)).joinToString(" · "), false, busy == null) { onRestore(r.path, title) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchivedRow(title: String, meta: String, isFloor: Boolean, enabled: Boolean, onRestore: () -> Unit) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (isFloor) Icons.Outlined.Layers else Icons.AutoMirrored.Outlined.Chat, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                CountBadge("arquivado", Color(0xFF78716C))
+                if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            OutlinedButton(onClick = onRestore, enabled = enabled) {
+                Icon(Icons.Outlined.Unarchive, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Restaurar")
+            }
+        }
+    }
+}

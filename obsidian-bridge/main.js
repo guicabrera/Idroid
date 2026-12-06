@@ -153,7 +153,7 @@ module.exports = class IdroidBridge extends Plugin {
       path: r.path, title: r.title, status: r.status, floor: r.floor, live: r.live || null,
       sessionId: r.live ? r.sessionId : null, updated: r.updated || null, agent: r.agent || null,
       role: r.role || "worker", projectId: r.projectId || null, parent: r.parent || null,
-      hibernated: !!r.hibernated,
+      hibernated: !!r.hibernated, archived: !!r.archived,
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
@@ -408,6 +408,43 @@ module.exports = class IdroidBridge extends Plugin {
           if (blocker) return this.json(res, 409, { error: `Não dá para hibernar: ${blocker}.` });
           try {
             await api.hibernate(run);
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+          return this.json(res, 200, { ok: true });
+        }
+        case "POST /orchestrator/archive": {
+          const reload = "501: recarregue o Obsidian do Mac (Cmd+R)";
+          const reason = body.reason ? String(body.reason) : undefined;
+          try {
+            if (body.floor) {
+              if (!api.archiveFloor) return this.json(res, 501, { error: reload });
+              await api.archiveFloor(String(body.floor), reason);
+            } else if (body.run) {
+              if (!api.archiveRun) return this.json(res, 501, { error: reload });
+              const blocker = api.archiveBlocker ? api.archiveBlocker(String(body.run)) : null;
+              if (blocker) return this.json(res, 409, { error: `Não dá para arquivar: ${blocker}.` });
+              await api.archiveRun(String(body.run), reason);
+            } else {
+              return this.json(res, 400, { error: "Informe run ou floor." });
+            }
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+          return this.json(res, 200, { ok: true });
+        }
+        case "GET /orchestrator/archived": {
+          if (!api.listArchived) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const list = await api.listArchived();
+          return this.json(res, 200, {
+            runs: (list.runs || []).map((r) => ({ path: r.path, title: r.title, floor: r.floor, archivedAt: r.archivedAt || null })),
+            floors: (list.floors || []).map((f) => ({ name: f.name, path: f.path, archivedAt: f.archivedAt || null })),
+          });
+        }
+        case "POST /orchestrator/restore": {
+          if (!api.restore) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          try {
+            await api.restore(String(body.path || ""));
           } catch (e) {
             return this.json(res, 409, { error: String(e.message || e) });
           }
