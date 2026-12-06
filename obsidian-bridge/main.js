@@ -363,6 +363,22 @@ module.exports = class IdroidBridge extends Plugin {
           // Orchestrator mais antigo (antes do Cmd+R) só tem setFloorProject.
           await (api.moveFloorToProject || api.setFloorProject)(String(body.floor), body.projectId ? String(body.projectId) : null);
           return this.json(res, 200, {});
+        case "GET /orchestrator/config": {
+          const floor = url.searchParams.get("floor") || "";
+          return this.json(res, 200, {
+            settings: api.getSettings ? api.getSettings() : null,
+            floorInstructions: api.floorInstructions ? api.floorInstructions(floor) : null,
+            canEditFloorInstructions: !!api.setFloorInstructions,
+            teammates: (api.listAgents ? api.listAgents() : []).map((t) => ({ slug: t.slug, name: t.name })),
+          });
+        }
+        case "POST /orchestrator/settings":
+          if (!api.updateSettings) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R)." });
+          return this.json(res, 200, { settings: await api.updateSettings(body.patch || {}) });
+        case "POST /orchestrator/floor-instructions":
+          if (!api.setFloorInstructions) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para editar instruções de floor." });
+          await api.setFloorInstructions(String(body.floor), String(body.text || ""));
+          return this.json(res, 200, {});
         case "POST /orchestrator/role":
           await api.setRole(String(body.run), body.role === "orchestrator" ? "orchestrator" : "worker");
           return this.json(res, 200, {});

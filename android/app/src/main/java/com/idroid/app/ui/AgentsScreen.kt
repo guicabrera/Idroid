@@ -23,6 +23,26 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -107,6 +127,25 @@ data class OrchGate(
 data class OrchLink(val from: String, val to: String, val filter: String = "done", val gate: Boolean = false)
 
 @Serializable
+data class OrchSettings(
+    val spawnPolicy: String = "orchestrators",
+    val maxChildren: Int = 5,
+    val maxDepth: Int = 2,
+    val autoArchiveDays: Int = 0,
+)
+
+@Serializable
+data class OrchTeammate(val slug: String, val name: String)
+
+@Serializable
+data class OrchConfig(
+    val settings: OrchSettings? = null,
+    val floorInstructions: String? = null,
+    val canEditFloorInstructions: Boolean = false,
+    val teammates: List<OrchTeammate> = emptyList(),
+)
+
+@Serializable
 data class OrchState(
     val version: Int = 0,
     val floors: List<OrchFloor> = emptyList(),
@@ -148,7 +187,7 @@ private const val NO_PROJECT = "__none__"
  * Copilot Orchestrator no celular: caixa de entrada (perguntas, permissões e gates),
  * floors e chats. Tocar num chat abre a aba Copilot daquela sessão (reabre se estiver fechado).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AgentsScreen(
     device: PeerDevice,
@@ -171,6 +210,7 @@ fun AgentsScreen(
     var projectFilter by remember { mutableStateOf(ALL_PROJECTS) }
     var projectMenu by remember { mutableStateOf(false) }
     var moveMenu by remember { mutableStateOf(false) }
+    var configOpen by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
 
@@ -286,19 +326,104 @@ fun AgentsScreen(
         )
     }
 
+    if (configOpen) {
+        var config by remember { mutableStateOf<OrchConfig?>(null) }
+        var brief by remember { mutableStateOf("") }
+        var policy by remember { mutableStateOf("orchestrators") }
+        var maxChildren by remember { mutableStateOf(5) }
+        var maxDepth by remember { mutableStateOf(2) }
+        var policyMenu by remember { mutableStateOf(false) }
+        var childMenu by remember { mutableStateOf(false) }
+        var depthMenu by remember { mutableStateOf(false) }
+        val inFloorCfg = floor != ALL_FLOORS
+        LaunchedEffect(Unit) {
+            runCatching {
+                json.decodeFromString<OrchConfig>(call("GET", "/orchestrator/config?floor=" + java.net.URLEncoder.encode(if (inFloorCfg) floor else "", "UTF-8").replace("+", "%20")).orchJsonLine())
+            }.onSuccess { c ->
+                config = c
+                brief = c.floorInstructions.orEmpty()
+                c.settings?.let { policy = it.spawnPolicy; maxChildren = it.maxChildren; maxDepth = it.maxDepth }
+            }.onFailure { error = it.message }
+        }
+        val policyLabel = mapOf("orchestrators" to "Só orquestradores", "all" to "Qualquer chat", "none" to "Ninguém")
+        AlertDialog(
+            onDismissRequest = { configOpen = false },
+            title = { Text(if (inFloorCfg) "Configurar · $floor" else "Configurar agentes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                val c = config
+                if (c == null) { Text("Carregando…"); return@AlertDialog }
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (inFloorCfg) {
+                        Text("INSTRUÇÕES DO FLOOR", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (c.canEditFloorInstructions) {
+                            OutlinedTextField(brief, { brief = it }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("Objetivo, regras, entregáveis… vale para os chats novos deste floor.") })
+                            OutlinedButton(onClick = {
+                                act("Salvando instruções…", "POST", "/orchestrator/floor-instructions", buildJsonObject { put("floor", floor); put("text", brief) }.toString())
+                            }, enabled = busy == null) { Text("Salvar instruções") }
+                        } else {
+                            Text("Disponível depois de recarregar o Obsidian do Mac (Cmd+R).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Text("ORQUESTRAÇÃO", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box {
+                        OutlinedButton(onClick = { policyMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("Quem abre subchats: ${policyLabel[policy] ?: policy} ▾", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        DropdownMenu(expanded = policyMenu, onDismissRequest = { policyMenu = false }) {
+                            policyLabel.forEach { (k, v) -> DropdownMenuItem(text = { Text(v) }, onClick = { policy = k; policyMenu = false }) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { childMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("Até $maxChildren filhos ▾", maxLines = 1) }
+                            DropdownMenu(expanded = childMenu, onDismissRequest = { childMenu = false }) {
+                                listOf(1, 2, 3, 5, 8, 10, 15, 20).forEach { n -> DropdownMenuItem(text = { Text("Até $n") }, onClick = { maxChildren = n; childMenu = false }) }
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { depthMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("$maxDepth nível(is) ▾", maxLines = 1) }
+                            DropdownMenu(expanded = depthMenu, onDismissRequest = { depthMenu = false }) {
+                                (1..5).forEach { n -> DropdownMenuItem(text = { Text("$n") }, onClick = { maxDepth = n; depthMenu = false }) }
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        val patch = buildJsonObject {
+                            put("patch", buildJsonObject { put("spawnPolicy", policy); put("maxChildren", maxChildren); put("maxDepth", maxDepth) })
+                        }.toString()
+                        act("Salvando…", "POST", "/orchestrator/settings", patch)
+                    }, enabled = busy == null) { Text("Salvar orquestração") }
+                    Text("TEAMMATES (PERSONAS)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (c.teammates.isEmpty()) {
+                        Text("Nenhum teammate ainda. Crie no Mac: Agentes → Configurar agentes → Nova persona.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        c.teammates.forEach { t -> Text("• ${t.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    Text("MCPs, skills, comandos e chaves ficam no Obsidian do Mac: Agentes → Configurar agentes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(onClick = { configOpen = false }) { Text("Fechar") } },
+        )
+    }
+
     Scaffold(
         topBar = {
             if (chrome) TopAppBar(
+                navigationIcon = {
+                    if (floor != ALL_FLOORS) IconButton(onClick = { floor = ALL_FLOORS }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar aos floors")
+                    }
+                },
                 title = {
                     Column {
-                        Text("Agentes", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            busy ?: if (floor == ALL_FLOORS) "Todos os floors" else floor,
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            if (floor == ALL_FLOORS) "Agentes" else floor,
+                            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
+                        busy?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1) }
                     }
                 },
                 actions = {
+                    IconButton(onClick = { configOpen = true }) { Icon(Icons.Filled.Settings, "Configurar") }
                     val f = state?.floors?.firstOrNull { it.name == floor }
                     if (f != null) {
                         IconButton(onClick = {
@@ -306,8 +431,14 @@ fun AgentsScreen(
                             act(if (f.paused) "Retomando…" else "Pausando…", "POST", "/orchestrator/pause", body)
                         }) { Icon(if (f.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (f.paused) "Retomar floor" else "Pausar floor") }
                     }
-                    IconButton(onClick = { creating = true }) { Icon(Icons.Filled.Add, "Novo chat") }
                 },
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { if (busy == null) creating = true },
+                icon = { Icon(Icons.Filled.Add, null) },
+                text = { Text(if (floor == ALL_FLOORS) "Novo chat" else "Novo chat aqui") },
             )
         },
     ) { padding ->
@@ -322,24 +453,26 @@ fun AgentsScreen(
         BackHandler(enabled = active && inFloor) { floor = ALL_FLOORS }
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) } }
-            if (s == null && error == null) item { Text("Carregando…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            error?.let { item { ErrorBanner(it) } }
+            if (s == null && error == null) item {
+                Text("Conectando ao Mac…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+            }
+
             if (inFloor) item {
                 val f = s?.floors?.firstOrNull { it.name == floor }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { floor = ALL_FLOORS }) { Text("‹ Floors") }
-                    Column(Modifier.weight(1f)) {
-                        Text(floor, style = MaterialTheme.typography.titleMedium)
-                        if (f?.paused == true) Text("pausado", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box {
-                        OutlinedButton(onClick = { moveMenu = true }) {
-                            Text("Projeto: ${projectName(f?.projectId) ?: "Sem projeto"} ▾", maxLines = 1)
-                        }
+                        AssistChip(
+                            onClick = { moveMenu = true },
+                            label = { Text(projectName(f?.projectId) ?: "Sem projeto", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp)) },
+                            leadingIcon = { Icon(Icons.Filled.Folder, null, Modifier.size(18.dp)) },
+                            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
+                        )
                         DropdownMenu(expanded = moveMenu, onDismissRequest = { moveMenu = false }) {
+                            Text("Mover o floor para", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             (listOf(OrchProject(NO_PROJECT, "Sem projeto")) + s?.projects.orEmpty()).forEach { p ->
                                 DropdownMenuItem(
                                     text = { Text(p.name) },
@@ -355,49 +488,52 @@ fun AgentsScreen(
                             }
                         }
                     }
+                    if (f?.paused == true) AssistChip(onClick = {}, label = { Text("Pausado") }, leadingIcon = { Icon(Icons.Filled.Pause, null, Modifier.size(18.dp)) })
                 }
             }
-            if (inFloor) item {
-                Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth(), enabled = busy == null) {
-                    Text("+ Novo chat neste floor")
-                }
-            }
-            if (inbox.isNotEmpty() || gates.isNotEmpty()) item {
-                Text("Esperando você", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
-            }
+
+            if (inbox.isNotEmpty() || gates.isNotEmpty()) item { SectionHeader("Esperando você", inbox.size + gates.size) }
             items(gates, key = { "gate:" + it.id }) { g ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0x22A855F7))) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Gate: “${g.fromTitle}” → “${g.toTitle}”", style = MaterialTheme.typography.titleSmall)
-                        Text(g.text.take(400), fontSize = 13.sp, maxLines = 6)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                act("Aprovando…", "POST", "/orchestrator/gate", buildJsonObject { put("id", g.id); put("approve", true) }.toString())
-                            }, enabled = busy == null) { Text("Aprovar") }
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusDot(Color(0xFFA855F7))
+                            Text("${g.fromTitle} → ${g.toTitle}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                        Text(g.text.take(400), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = {
                                 act("Rejeitando…", "POST", "/orchestrator/gate", buildJsonObject { put("id", g.id); put("approve", false) }.toString())
                             }, enabled = busy == null) { Text("Rejeitar") }
+                            Button(onClick = {
+                                act("Aprovando…", "POST", "/orchestrator/gate", buildJsonObject { put("id", g.id); put("approve", true) }.toString())
+                            }, enabled = busy == null) { Text("Aprovar") }
                         }
                     }
                 }
             }
-            items(inbox, key = { "inbox:" + it.path }) { r -> RunRow(r, highlight = true, onClick = { openRun(r) }) }
+            items(inbox, key = { "inbox:" + it.path }) { r -> RunRow(r, onClick = { openRun(r) }, subtitle = if (inFloor) null else r.floor) }
 
             if (!inFloor && s != null) {
                 item {
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Floors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SectionHeader("Floors", null) }
                         Box {
-                            OutlinedButton(onClick = { projectMenu = true }) {
-                                Text(
-                                    when (projectFilter) {
-                                        ALL_PROJECTS -> "Todos os projetos ▾"
-                                        NO_PROJECT -> "Sem projeto ▾"
-                                        else -> (projectName(projectFilter) ?: "Projeto") + " ▾"
-                                    },
-                                    maxLines = 1,
-                                )
-                            }
+                            AssistChip(
+                                onClick = { projectMenu = true },
+                                label = {
+                                    Text(
+                                        when (projectFilter) {
+                                            ALL_PROJECTS -> "Todos os projetos"
+                                            NO_PROJECT -> "Sem projeto"
+                                            else -> projectName(projectFilter) ?: "Projeto"
+                                        },
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Filled.Folder, null, Modifier.size(18.dp)) },
+                                trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
+                            )
                             DropdownMenu(expanded = projectMenu, onDismissRequest = { projectMenu = false }) {
                                 (listOf(OrchProject(ALL_PROJECTS, "Todos os projetos"), OrchProject(NO_PROJECT, "Sem projeto")) + s.projects).forEach { p ->
                                     DropdownMenuItem(text = { Text(p.name) }, onClick = { projectFilter = p.id; projectMenu = false })
@@ -415,30 +551,32 @@ fun AgentsScreen(
                 }
                 items(shownFloors, key = { "floor:" + it.name }) { f ->
                     val mine = allRuns.filter { it.floor == f.name }
-                    Card(Modifier.fillMaxWidth().clickable { floor = f.name }) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(f.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                if (f.paused) Text("⏸", fontSize = 14.sp)
-                                Text("  ›", color = MaterialTheme.colorScheme.primary)
+                    val orch = mine.count { it.role == "orchestrator" }
+                    ElevatedCard(onClick = { floor = f.name }, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Filled.Hub, null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    (projectName(f.projectId) ?: "Sem projeto") + if (f.paused) " · pausado" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    CountBadge("${f.total} chat" + if (f.total == 1) "" else "s", MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (orch > 0) CountBadge("$orch orq.", Color(0xFF8B5CF6))
+                                    if (f.running > 0) CountBadge("${f.running} rodando", Color(0xFF3B82F6))
+                                    if (f.waiting > 0) CountBadge("${f.waiting} esperando", Color(0xFFF97316))
+                                }
                             }
-                            Text(projectName(f.projectId) ?: "Sem projeto", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                listOfNotNull(
-                                    "${f.total} chat" + if (f.total == 1) "" else "s",
-                                    mine.count { it.role == "orchestrator" }.takeIf { it > 0 }?.let { "🧭 $it orquestrador" + if (it == 1) "" else "es" },
-                                    f.running.takeIf { it > 0 }?.let { "🔵 $it rodando" },
-                                    f.waiting.takeIf { it > 0 }?.let { "🟠 $it esperando" },
-                                    f.done.takeIf { it > 0 }?.let { "🟢 $it concluído" + if (it == 1) "" else "s" },
-                                ).joinToString(" · "),
-                                fontSize = 13.sp,
-                            )
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                if (shownFloors.isEmpty()) item {
-                    Text("Nenhum floor ainda. Toque em + para criar um chat num floor.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                if (shownFloors.isEmpty()) item { EmptyHint("Nenhum floor aqui. Toque em “Novo chat” para criar um chat num floor.") }
             }
 
             if (inFloor) {
@@ -449,75 +587,119 @@ fun AgentsScreen(
                 val connText = { r: OrchRun ->
                     val out = links.filter { it.from == r.path }.map { "→ ${titleOf(it.to)}" + if (it.gate) " 🔒" else "" }
                     val inc = links.filter { it.to == r.path }.map { "← ${titleOf(it.from)}" }
-                    (out + inc).joinToString("  ").ifBlank { null }
+                    (out + inc).joinToString("   ").ifBlank { null }
                 }
+                val setRole = { r: OrchRun -> { role: String ->
+                    act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", r.path); put("role", role) }.toString())
+                } }
                 val childrenOf = { r: OrchRun ->
                     runs.filter { it.role != "orchestrator" && (it.parent == key(r.path) || linked(r.path, it.path)) }
                 }
                 val nested = orchestrators.flatMap(childrenOf).map { it.path }.toSet()
                 val others = runs.filter { it.role != "orchestrator" && it.path !in nested }.sortedByDescending { it.updated ?: "" }
-                if (orchestrators.isNotEmpty()) item {
-                    Text("Orquestradores", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                }
+                if (orchestrators.isNotEmpty()) item { SectionHeader("Orquestradores", orchestrators.size) }
                 orchestrators.forEach { o ->
-                    item(key = "orch:" + o.path) { RunRow(o, highlight = false, onClick = { openRun(o) }, connections = connText(o), onSetRole = { role -> act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", o.path); put("role", role) }.toString()) }) }
+                    item(key = "orch:" + o.path) { RunRow(o, onClick = { openRun(o) }, connections = connText(o), onSetRole = setRole(o)) }
                     childrenOf(o).forEach { c ->
                         item(key = "child:" + o.path + ":" + c.path) {
-                            Row {
-                                Text("↳", Modifier.padding(start = 12.dp, end = 6.dp, top = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Column(Modifier.weight(1f)) { RunRow(c, highlight = false, onClick = { openRun(c) }, connections = connText(c), onSetRole = { role -> act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", c.path); put("role", role) }.toString()) }) }
+                            Row(Modifier.padding(start = 20.dp)) {
+                                Box(Modifier.padding(top = 8.dp, end = 8.dp).width(2.dp).height(48.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                                Box(Modifier.weight(1f)) { RunRow(c, onClick = { openRun(c) }, connections = connText(c), onSetRole = setRole(c)) }
                             }
                         }
                     }
                 }
-                if (others.isNotEmpty()) item {
-                    Text("Chats", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                }
-                items(others, key = { it.path }) { r -> RunRow(r, highlight = false, onClick = { openRun(r) }, connections = connText(r), onSetRole = { role -> act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", r.path); put("role", role) }.toString()) }) }
-                if (runs.isEmpty()) item {
-                    Text("Nenhum chat neste floor. Toque em + para criar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                if (others.isNotEmpty()) item { SectionHeader("Chats", others.size) }
+                items(others, key = { it.path }) { r -> RunRow(r, onClick = { openRun(r) }, connections = connText(r), onSetRole = setRole(r)) }
+                if (runs.isEmpty()) item { EmptyHint("Nenhum chat neste floor ainda. Toque em “Novo chat aqui”.") }
             }
         }
     }
 }
 
 @Composable
+private fun SectionHeader(text: String, count: Int?) {
+    Row(Modifier.padding(top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (count != null) Text("  $count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun StatusDot(color: Color) {
+    Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+}
+
+@Composable
+private fun CountBadge(text: String, color: Color) {
+    Text(
+        text,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+}
+
+@Composable
+private fun ErrorBanner(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(12.dp),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
 private fun RunRow(
     r: OrchRun,
-    highlight: Boolean,
     onClick: () -> Unit,
     connections: String? = null,
     onSetRole: ((String) -> Unit)? = null,
+    subtitle: String? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
-    Card(
-        Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = if (highlight) CardDefaults.cardColors(containerColor = Color(0x22F97316)) else CardDefaults.cardColors(),
-    ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.size(10.dp).background(statusColor(r.status, r.live), CircleShape))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text((if (r.role == "orchestrator") "🧭 " else "") + r.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                Text(
-                    listOfNotNull(statusLabel(r.status, r.live), r.floor, r.agent?.let { "🤖 $it" }, if (r.sessionId == null) "chat fechado" else null)
-                        .joinToString(" · "),
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                )
-                if (!connections.isNullOrBlank()) Text(connections, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 2)
+    val color = statusColor(r.status, r.live)
+    val orchestrator = r.role == "orchestrator"
+    ElevatedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (orchestrator) Icons.Filled.Hub else Icons.Filled.SmartToy, null, tint = color, modifier = Modifier.size(22.dp)) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CountBadge(statusLabel(r.status, r.live), color)
+                    if (orchestrator) CountBadge("orquestrador", Color(0xFF8B5CF6))
+                    if (r.sessionId == null) CountBadge("fechado", MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val meta = listOfNotNull(subtitle, r.agent).joinToString(" · ")
+                if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                if (!connections.isNullOrBlank()) Text(connections, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (onSetRole != null) Box {
-                TextButton(onClick = { menu = true }) { Text("⋮") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Mais opções") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (r.role == "orchestrator") {
+                    DropdownMenuItem(text = { Text(if (r.sessionId == null) "Reabrir chat" else "Abrir chat") }, onClick = { menu = false; onClick() })
+                    if (orchestrator) {
                         DropdownMenuItem(text = { Text("Tornar executor") }, onClick = { menu = false; onSetRole("worker") })
                     } else {
-                        DropdownMenuItem(text = { Text("🧭 Tornar orquestrador") }, onClick = { menu = false; onSetRole("orchestrator") })
+                        DropdownMenuItem(text = { Text("Tornar orquestrador") }, onClick = { menu = false; onSetRole("orchestrator") })
                     }
                 }
+            } else {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 10.dp))
             }
-            Text(if (r.sessionId == null) "Reabrir" else "Abrir", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
