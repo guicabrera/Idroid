@@ -142,7 +142,7 @@ module.exports = class IdroidBridge extends Plugin {
   orchestratorSignature() {
     try {
       const api = this.orchestrator();
-      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}:${r.hibernated ? 1 : 0}`).join("|")
+      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}:${r.hibernated ? 1 : 0}:${typeof r.contextPct === "number" ? r.contextPct : ""}:${r.sessions || 1}`).join("|")
         + "#" + api.pendingGates().map((g) => g.id).join(",");
     } catch (_) {
       return "";
@@ -161,6 +161,9 @@ module.exports = class IdroidBridge extends Plugin {
       waitingFor: Array.isArray(r.waitingFor) ? r.waitingFor.map(String) : [],
       pendingInbox: typeof r.pendingInbox === "number" ? r.pendingInbox : 0,
       lastActivityAt: typeof r.lastActivityAt === "string" ? r.lastActivityAt : null,
+      // Contrato fixo (C/C2): % de contexto da sessão viva (null se desconhecido) e quantas sessões o run já teve.
+      contextPct: typeof r.contextPct === "number" ? r.contextPct : null,
+      sessions: typeof r.sessions === "number" && r.sessions > 0 ? r.sessions : 1,
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
@@ -421,6 +424,33 @@ module.exports = class IdroidBridge extends Plugin {
             return this.json(res, 409, { error: String(e.message || e) });
           }
           return this.json(res, 200, { ok: true });
+        }
+        case "POST /orchestrator/compact": {
+          if (!api.compact) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          if (!run) return this.json(res, 400, { error: "run é obrigatório." });
+          try {
+            await api.compact(run);
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+          return this.json(res, 200, { ok: true });
+        }
+        case "POST /orchestrator/new-session": {
+          if (!api.newSession) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          if (!run) return this.json(res, 400, { error: "run é obrigatório." });
+          const mode = body.mode === undefined ? "handoff" : body.mode;
+          if (mode !== "handoff" && mode !== "clean") return this.json(res, 400, { error: 'mode deve ser "handoff" ou "clean".' });
+          const objective = typeof body.objective === "string" && body.objective.trim() ? body.objective : undefined;
+          const blocker = api.rotationBlocker ? api.rotationBlocker(run) : null;
+          if (blocker) return this.json(res, 409, { error: `Não dá para abrir uma nova sessão: ${blocker}.` });
+          try {
+            const session = await api.newSession(run, mode, { objective, reason: "pedido pelo celular" });
+            return this.json(res, 200, { ok: true, session: String(session || "") });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
         }
         case "POST /orchestrator/archive": {
           const reload = "501: recarregue o Obsidian do Mac (Cmd+R)";
