@@ -455,8 +455,13 @@ module.exports = class IdroidBridge extends Plugin {
           const items = api.listLibrary(url.searchParams.get("projectId") || null).map((item) => ({
             kind: item.kind, name: item.name, version: item.version, description: item.description,
             instructions: item.instructions || [], scope: item.scope,
+            tools: item.tools || [], canSpawn: !!item.canSpawn, teammate: item.teammate || null, model: item.model || null,
           }));
           return this.json(res, 200, { items });
+        }
+        case "GET /orchestrator/models": {
+          if (!api.listModels) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para escolher o modelo." });
+          return this.json(res, 200, { models: await api.listModels() });
         }
         case "POST /orchestrator/library/preview": {
           if (!api.previewPrompt) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para usar a biblioteca." });
@@ -471,6 +476,14 @@ module.exports = class IdroidBridge extends Plugin {
         case "POST /orchestrator/spawn": {
           const library = libraryInput(body);
           if (library.error) return this.json(res, 400, { error: library.error });
+          for (const key of ["model", "agent"]) {
+            if (body[key] !== undefined && body[key] !== null && typeof body[key] !== "string") {
+              return this.json(res, 400, { error: `${key} must be a string` });
+            }
+          }
+          if (body.model && !api.listModels) {
+            return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para escolher o modelo." });
+          }
           if ((library.value.libraryRole || library.value.libraryInstructions) && !api.listLibrary) {
             return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para usar a biblioteca." });
           }
@@ -479,6 +492,8 @@ module.exports = class IdroidBridge extends Plugin {
             floor: String(body.floor || "Geral"),
             projectId: body.projectId ? String(body.projectId) : undefined,
             role: body.role === "orchestrator" ? "orchestrator" : undefined,
+            ...(body.model ? { model: body.model } : {}),
+            ...(body.agent ? { agent: body.agent } : {}),
             ...library.value,
           });
           const pen = body.addCard === false ? null : this.app.plugins.plugins["pen-notes"]?.api;
@@ -489,7 +504,7 @@ module.exports = class IdroidBridge extends Plugin {
           return this.json(res, 404, { error: "unknown endpoint" });
       }
     } catch (e) {
-      const status = e && (e.code === "library-not-found" || e.name === "LibraryNotFoundError") ? 400 : 500;
+      const status = e && (e.code === "library-not-found" || e.name === "LibraryNotFoundError" || e.code === "unknown-model") ? 400 : 500;
       return this.json(res, status, { error: String(e.message || e) });
     }
   }
