@@ -449,16 +449,24 @@ module.exports = class IdroidBridge extends Plugin {
           if (!api.createFloor) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para criar floors." });
           const name = typeof body.name === "string" ? body.name.trim() : "";
           if (!name) return this.json(res, 400, { error: "name is required" });
+          const projectId = body.projectId ? String(body.projectId) : null;
+          if (projectId) {
+            let known = [];
+            try { known = this.projects(this.copilot()); } catch (_) { known = []; }
+            if (!known.some((p) => p.id === projectId)) return this.json(res, 400, { error: `unknown projectId: ${projectId}` });
+          }
           try {
             const floor = await api.createFloor({
               name,
-              projectId: body.projectId ? String(body.projectId) : null,
+              projectId,
               brief: typeof body.brief === "string" ? body.brief : undefined,
               reuse: body.reuse === true,
             });
             return this.json(res, 200, floor);
           } catch (e) {
-            return this.json(res, 409, { error: String(e.message || e) });
+            const message = String(e.message || e);
+            const status = /already exists/i.test(message) ? 409 : /Pen Notes/i.test(message) ? 503 : /required|invalid/i.test(message) ? 400 : 500;
+            return this.json(res, status, { error: message });
           }
         }
         case "POST /orchestrator/role":
