@@ -115,6 +115,47 @@ module.exports = class IdroidBridge extends Plugin {
     return all["copilot-orchestrator"] || all.copilot;
   }
 
+  // Copilot Orchestrator (ADR-0006 do orquestrador): floors, chats, gates e caixa de entrada no celular.
+  orchestrator() {
+    const api = this.copilotPlugin()?.api;
+    if (!api || !api.listRuns) throw new Error("O Copilot Orchestrator não está ativo no Obsidian");
+    return api;
+  }
+
+  orchestratorSignature() {
+    try {
+      const api = this.orchestrator();
+      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}`).join("|")
+        + "#" + api.pendingGates().map((g) => g.id).join(",");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  orchestratorState() {
+    const api = this.orchestrator();
+    const runs = api.listRuns().map((r) => ({
+      path: r.path, title: r.title, status: r.status, floor: r.floor, live: r.live || null,
+      sessionId: r.live ? r.sessionId : null, updated: r.updated || null, agent: r.agent || null,
+    }));
+    const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
+    const floors = floorNames.map((name) => {
+      const mine = runs.filter((r) => r.floor === name);
+      const count = (st) => mine.filter((r) => r.status === st).length;
+      return {
+        name, paused: !!api.isFloorPaused?.(name), total: mine.length,
+        running: count("running"), waiting: mine.filter((r) => r.status === "needs-input" || r.live === "awaiting_permission").length,
+        done: count("done"), failed: count("failed"),
+      };
+    });
+    const title = (path) => runs.find((r) => r.path === path)?.title || path.split("/").pop().replace(/\.md$/, "");
+    const gates = api.pendingGates().map((g) => ({
+      id: g.id, from: g.from, to: g.to, fromTitle: title(g.from), toTitle: title(g.to),
+      text: g.text.split("\n").slice(1).join("\n").trim(), createdAt: g.createdAt,
+    }));
+    return { version: this.version, floors, runs, gates };
+  }
+
   copilot() {
     const plugin = this.copilotPlugin();
     const manager = plugin && plugin.agentSessionManager;
@@ -136,6 +177,7 @@ module.exports = class IdroidBridge extends Plugin {
     } catch (_) {
       sig = "unavailable";
     }
+    sig += "@" + this.orchestratorSignature();
     if (sig !== this.signature) {
       this.signature = sig;
       this.version++;
@@ -149,6 +191,7 @@ module.exports = class IdroidBridge extends Plugin {
     if (!ok) return this.json(res, 401, { error: "unauthorized" });
     const url = new URL(req.url, "http://localhost");
     const body = req.method === "POST" ? await this.body(req) : {};
+    if (url.pathname.startsWith("/orchestrator/")) return this.handleOrchestrator(req, res, url, body);
     const m = this.copilot();
 
     if (req.method === "GET" && url.pathname === "/state") {
@@ -272,6 +315,50 @@ module.exports = class IdroidBridge extends Plugin {
       return this.json(res, 200, {});
     }
     return this.json(res, 404, { error: "unknown endpoint" });
+  }
+
+  async handleOrchestrator(req, res, url, body) {
+    let api;
+    try { api = this.orchestrator(); } catch (e) { return this.json(res, 503, { error: String(e.message || e) }); }
+    const route = req.method + " " + url.pathname;
+    try {
+      switch (route) {
+        case "GET /orchestrator/state": {
+          const since = Number(url.searchParams.get("since") || -1);
+          const wait = Math.min(Number(url.searchParams.get("wait") || 0), 50) * 1000;
+          if (since >= this.version && wait > 0) {
+            await new Promise((resolve) => {
+              const done = () => { clearTimeout(t); resolve(); };
+              const t = setTimeout(() => { this.waiters.delete(done); resolve(); }, wait);
+              this.waiters.add(done);
+            });
+          }
+          return this.json(res, 200, this.orchestratorState());
+        }
+        case "POST /orchestrator/gate": {
+          const ok = body.approve ? await api.approveGate(String(body.id)) : await api.rejectGate(String(body.id));
+          return this.json(res, 200, { ok });
+        }
+        case "POST /orchestrator/reopen":
+          return this.json(res, 200, { session: await api.reopen(String(body.run)) });
+        case "POST /orchestrator/pause":
+          await api.setFloorPaused(String(body.floor), !!body.paused);
+          return this.json(res, 200, {});
+        case "POST /orchestrator/spawn": {
+          const run = await api.spawnChat({
+            title: String(body.title || "Chat do celular"), prompt: body.prompt ? String(body.prompt) : undefined,
+            floor: String(body.floor || "Geral"),
+          });
+          const pen = this.app.plugins.plugins["pen-notes"]?.api;
+          if (pen) await pen.addAgentToFloor(String(body.floor || "Geral"), { title: String(body.title || "Chat do celular"), runPath: run });
+          return this.json(res, 200, { run, session: api.getRun(run)?.sessionId || null });
+        }
+        default:
+          return this.json(res, 404, { error: "unknown endpoint" });
+      }
+    } catch (e) {
+      return this.json(res, 500, { error: String(e.message || e) });
+    }
   }
 
   /**
