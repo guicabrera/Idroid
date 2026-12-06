@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
@@ -85,7 +86,8 @@ private sealed class TermTab(val id: Int, title: String) {
     class Shell(id: Int, title: String) : TermTab(id, title)
     class Ssh(id: Int, title: String, val catalog: CommandCatalog) : TermTab(id, title)
     class VsCode(id: Int, title: String) : TermTab(id, title)
-    class Copilot(id: Int, title: String, val startNew: Boolean) : TermTab(id, title)
+    class Copilot(id: Int, title: String, val startNew: Boolean, val session: String? = null) : TermTab(id, title)
+    class Agents(id: Int, title: String) : TermTab(id, title)
 }
 
 /**
@@ -151,6 +153,19 @@ fun TerminalTabs(
 
     var portsOpen by remember { mutableStateOf(false) }
     if (portsOpen) MacPortsDialog(device, pairing, onDismiss = { portsOpen = false })
+
+    fun addAgents() {
+        tabs.firstOrNull { it is TermTab.Agents }?.let { selected = it.id; return }
+        tabs += TermTab.Agents(nextId, "Agentes").also { selected = it.id }
+        nextId++
+    }
+
+    /** Opens an orchestrated chat (by bridge session id) in its own Copilot tab, or focuses it. */
+    fun openAgentChat(session: String, title: String) {
+        tabs.firstOrNull { it is TermTab.Copilot && it.session == session }?.let { selected = it.id; return }
+        tabs += TermTab.Copilot(nextId, title, startNew = false, session = session).also { selected = it.id }
+        nextId++
+    }
 
     fun addVsCode() {
         tabs += TermTab.VsCode(nextId, "VS Code").also { selected = it.id }
@@ -232,6 +247,7 @@ fun TerminalTabs(
                                             is TermTab.Ssh -> Icons.Filled.Computer
                                             is TermTab.VsCode -> Icons.Filled.Code
                                             is TermTab.Copilot -> Icons.Filled.SmartToy
+                                            is TermTab.Agents -> Icons.Filled.Hub
                                             else -> Icons.Filled.Terminal
                                         },
                                         null, Modifier.size(16.dp),
@@ -259,6 +275,11 @@ fun TerminalTabs(
                             text = { Text("Copilot") },
                             leadingIcon = { Icon(Icons.Filled.SmartToy, null) },
                             onClick = { addMenu = false; addCopilot() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Agentes (floors)") },
+                            leadingIcon = { Icon(Icons.Filled.Hub, null) },
+                            onClick = { addMenu = false; addAgents() },
                         )
                         DropdownMenuItem(
                             text = { Text("VS Code") },
@@ -308,6 +329,12 @@ fun TerminalTabs(
                             is TermTab.Copilot -> CopilotScreen(
                                 device, pairing, onBack = onHome, active = active,
                                 startNew = tab.startNew, chrome = !fullscreen,
+                                onStatus = { report(tab, it) },
+                                initialSession = tab.session,
+                            )
+                            is TermTab.Agents -> AgentsScreen(
+                                device, pairing, onBack = onHome, active = active, chrome = !fullscreen,
+                                onOpenChat = ::openAgentChat,
                                 onStatus = { report(tab, it) },
                             )
                             is TermTab.VsCode -> VsCodeScreen(

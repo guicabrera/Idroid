@@ -182,7 +182,7 @@ private fun describeFile(context: android.content.Context, uri: Uri): PickedFile
 private val BRIDGE_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
 
 /** The helper the Idroid Bridge plugin writes on the Mac: copilot <METHOD> <PATH> [JSON body as $1]. */
-private const val HELPER = "\"\$HOME/.idroid/copilot\""
+internal const val HELPER = "\"\$HOME/.idroid/copilot\""
 
 /**
  * Obsidian Copilot's agent chat on the phone (ADR-0006): the same live
@@ -200,6 +200,7 @@ fun CopilotScreen(
     startNew: Boolean = false,
     chrome: Boolean = true,
     onStatus: (TabStatus) -> Unit = {},
+    initialSession: String? = null,
 ) {
     BackHandler(enabled = active, onBack = onBack)
     val app = LocalContext.current.applicationContext as IdroidApplication
@@ -209,7 +210,7 @@ fun CopilotScreen(
 
     var state by remember { mutableStateOf<CopilotState?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var sessionId by remember { mutableStateOf<String?>(null) }
+    var sessionId by remember { mutableStateOf(initialSession) }
     // Composing a new chat: show no conversation until the first message creates one
     // (otherwise the Mac's open chat would be adopted).
     var newChat by remember { mutableStateOf(startNew) }
