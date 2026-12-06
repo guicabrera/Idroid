@@ -47,6 +47,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -74,6 +75,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.idroid.app.IdroidApplication
 import com.idroid.app.data.ExecRequest
+import com.idroid.app.data.LibraryItem
+import com.idroid.app.data.LibraryPreview
+import com.idroid.app.data.LibraryResult
+import com.idroid.app.data.OrchLibrary
 import com.idroid.app.data.PairingConfig
 import com.idroid.app.data.PeerDevice
 import kotlinx.coroutines.delay
@@ -82,6 +87,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.add
 
 @Serializable
 data class OrchFloor(
@@ -226,8 +233,8 @@ fun AgentsScreen(
     fun act(label: String, method: String, path: String, body: String, after: (String) -> Unit = {}) {
         busy = label
         scope.launch {
-            runCatching { call(method, path, body) }
-                .onSuccess { after(it); error = null; reload++ }
+            runCatching { call(method, path, body).also(after) }
+                .onSuccess { error = null; reload++ }
                 .onFailure { error = it.message }
             busy = null
         }
@@ -280,11 +287,47 @@ fun AgentsScreen(
         var floorMenu by remember { mutableStateOf(false) }
         val floorNames = state?.floors?.map { it.name }.orEmpty()
         var target by remember { mutableStateOf(if (floor == ALL_FLOORS) (floorNames.firstOrNull() ?: "Geral") else floor) }
+        val targetProject = state?.floors?.firstOrNull { it.name == target }?.projectId
+        var library by remember { mutableStateOf<LibraryResult?>(null) }
+        var libraryError by remember { mutableStateOf<String?>(null) }
+        var libraryRole by remember { mutableStateOf<String?>(null) }
+        var libraryPicked by remember { mutableStateOf(setOf<String>()) }
+        var libRoleMenu by remember { mutableStateOf(false) }
+        var previewing by remember { mutableStateOf(false) }
+        var preview by remember { mutableStateOf<LibraryPreview?>(null) }
+        var previewError by remember { mutableStateOf<String?>(null) }
+        var libraryReload by remember { mutableIntStateOf(0) }
+        LaunchedEffect(targetProject, libraryReload) {
+            library = null
+            libraryError = null
+            runCatching { OrchLibrary.parseLibrary(call("GET", OrchLibrary.libraryPath(targetProject)).bridgeJson()) }
+                .onSuccess { library = it }
+                .onFailure { libraryError = it.message ?: "Falha ao carregar a biblioteca" }
+        }
+        val lib = library as? LibraryResult.Available
+        val roleItem = lib?.roles?.firstOrNull { it.name == libraryRole }
+        val extras = lib?.let { OrchLibrary.extraInstructions(libraryPicked, roleItem, it.instructions) }.orEmpty()
+        if (preview != null || previewError != null) {
+            AlertDialog(
+                onDismissRequest = { preview = null; previewError = null },
+                title = { Text(if (previewError != null) "Prévia indisponível" else "Prompt composto") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        previewError?.let { ErrorBanner(it) }
+                        preview?.let { p ->
+                            if (p.used.isNotEmpty()) Text("Usa: " + p.used.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            Text(p.text, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { preview = null; previewError = null }) { Text("Fechar") } },
+            )
+        }
         AlertDialog(
             onDismissRequest = { creating = false },
             title = { Text(if (floor == ALL_FLOORS) "Novo chat" else "Novo chat em $floor") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (floor == ALL_FLOORS) {
                         Box {
                             OutlinedButton(onClick = { floorMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("Floor: $target ▾", maxLines = 1) }
@@ -304,21 +347,89 @@ fun AgentsScreen(
                     }
                     OutlinedTextField(title, { title = it }, label = { Text("Título (opcional)") }, singleLine = true)
                     OutlinedTextField(prompt, { prompt = it }, label = { Text("Primeira mensagem (opcional)") }, minLines = 3)
+
+                    Text("BIBLIOTECA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    when {
+                        libraryError != null -> {
+                            ErrorBanner("Biblioteca: $libraryError")
+                            TextButton(onClick = { libraryReload++ }) { Text("Tentar de novo") }
+                        }
+                        library == null -> Text("Carregando roles e instruções…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        library is LibraryResult.Unavailable -> Text(
+                            "Biblioteca indisponível: atualize o Copilot Orchestrator no Mac.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        lib != null -> {
+                            Box {
+                                OutlinedButton(onClick = { libRoleMenu = true }, modifier = Modifier.fillMaxWidth(), enabled = lib.roles.isNotEmpty()) {
+                                    Text("Role: " + (libraryRole ?: if (lib.roles.isEmpty()) "nenhum na biblioteca" else "nenhum") + " ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                DropdownMenu(expanded = libRoleMenu, onDismissRequest = { libRoleMenu = false }) {
+                                    DropdownMenuItem(text = { Text("Nenhum") }, onClick = { libraryRole = null; libRoleMenu = false })
+                                    lib.roles.forEach { r ->
+                                        DropdownMenuItem(
+                                            text = { Text(r.name + " · v" + r.version + if (r.scope == "project") " · projeto" else "", maxLines = 1) },
+                                            onClick = { libraryRole = r.name; libRoleMenu = false },
+                                        )
+                                    }
+                                }
+                            }
+                            roleItem?.let { LibraryItemInfo(it) }
+                            if (lib.instructions.isEmpty() && roleItem == null) {
+                                Text("Nenhuma instrução na biblioteca.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            OrchLibrary.instructionRows(roleItem, lib.instructions, libraryPicked).forEach { row ->
+                                Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                                    Checkbox(
+                                        checked = row.checked,
+                                        enabled = !row.locked,
+                                        onCheckedChange = { on -> libraryPicked = if (on) libraryPicked + row.name else libraryPicked - row.name },
+                                    )
+                                    Column(Modifier.weight(1f).padding(top = 12.dp)) {
+                                        Text(row.name + if (row.locked) "  (do role)" else "", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (row.item != null) LibraryItemInfo(row.item) else Text("não encontrada na biblioteca", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    previewing = true
+                                    scope.launch {
+                                        runCatching {
+                                            OrchLibrary.parsePreview(
+                                                call("POST", "/orchestrator/library/preview", OrchLibrary.previewBody(prompt.trim(), libraryRole, extras, targetProject)).bridgeJson(),
+                                            )
+                                        }.onSuccess { preview = it; previewError = null }
+                                            .onFailure { previewError = it.message ?: "Falha na prévia" }
+                                        previewing = false
+                                    }
+                                },
+                                enabled = !previewing && (libraryRole != null || extras.isNotEmpty() || prompt.isNotBlank()),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(if (previewing) "Montando prévia…" else "Prévia do prompt") }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     creating = false
-                    val name = title.trim().ifEmpty { if (role == "orchestrator") "Orquestrador" else "Chat do celular" }
-                    val projectId = state?.floors?.firstOrNull { it.name == target }?.projectId
+                    val name = title.trim().ifEmpty { libraryRole ?: if (role == "orchestrator") "Orquestrador" else "Chat do celular" }
                     val body = buildJsonObject {
                         put("floor", target.trim().ifEmpty { "Geral" })
                         put("title", name)
                         put("role", role)
-                        if (projectId != null) put("projectId", projectId)
+                        if (targetProject != null) put("projectId", targetProject)
                         if (prompt.isNotBlank()) put("prompt", prompt.trim())
+                        if (lib != null) {
+                            libraryRole?.let { put("libraryRole", it) }
+                            if (extras.isNotEmpty()) putJsonArray("libraryInstructions") { extras.forEach { add(it) } }
+                        }
                     }.toString()
                     act("Criando chat…", "POST", "/orchestrator/spawn", body) { answer ->
+                        val line = answer.bridgeJson()
+                        runCatching { json.parseToJsonElement(line) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+                            ?.get("error")?.let { throw IllegalStateException((it as? kotlinx.serialization.json.JsonPrimitive)?.content ?: it.toString()) }
                         json.parseToJsonElementSafe(answer.orchJsonLine())?.let { onOpenChat(it, name) }
                     }
                 }) { Text("Criar") }
@@ -617,6 +728,17 @@ fun AgentsScreen(
         }
     }
 }
+
+@Composable
+private fun LibraryItemInfo(item: LibraryItem) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        CountBadge(if (item.scope == "project") "projeto" else "global", if (item.scope == "project") Color(0xFF8B5CF6) else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (item.description.isNotBlank()) Text(item.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Last JSON line of a bridge answer, or the whole answer when there is none (an old bridge's 404 text). */
+private fun String.bridgeJson(): String = lines().lastOrNull { it.startsWith("{") } ?: trim()
 
 @Composable
 private fun SectionHeader(text: String, count: Int?) {

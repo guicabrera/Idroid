@@ -68,6 +68,21 @@ fi
 exit $rc
 `;
 
+function libraryInput(body) {
+  const value = {};
+  if (body.libraryRole !== undefined && body.libraryRole !== null && body.libraryRole !== "") {
+    if (typeof body.libraryRole !== "string") return { error: "libraryRole must be a string" };
+    value.libraryRole = body.libraryRole;
+  }
+  if (body.libraryInstructions !== undefined && body.libraryInstructions !== null) {
+    if (!Array.isArray(body.libraryInstructions) || body.libraryInstructions.some((n) => typeof n !== "string")) {
+      return { error: "libraryInstructions must be an array of strings" };
+    }
+    if (body.libraryInstructions.length) value.libraryInstructions = body.libraryInstructions;
+  }
+  return { value };
+}
+
 module.exports = class IdroidBridge extends Plugin {
   async onload() {
     this.version = 0;
@@ -385,12 +400,36 @@ module.exports = class IdroidBridge extends Plugin {
         case "POST /orchestrator/pause":
           await api.setFloorPaused(String(body.floor), !!body.paused);
           return this.json(res, 200, {});
+        case "GET /orchestrator/library": {
+          if (!api.listLibrary) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para usar a biblioteca." });
+          const items = api.listLibrary(url.searchParams.get("projectId") || null).map((item) => ({
+            kind: item.kind, name: item.name, version: item.version, description: item.description,
+            instructions: item.instructions || [], scope: item.scope,
+          }));
+          return this.json(res, 200, { items });
+        }
+        case "POST /orchestrator/library/preview": {
+          if (!api.previewPrompt) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para usar a biblioteca." });
+          const library = libraryInput(body);
+          if (library.error) return this.json(res, 400, { error: library.error });
+          const { text, used } = await api.previewPrompt({
+            prompt: String(body.prompt || ""), ...library.value,
+            projectId: body.projectId ? String(body.projectId) : null,
+          });
+          return this.json(res, 200, { text, used });
+        }
         case "POST /orchestrator/spawn": {
+          const library = libraryInput(body);
+          if (library.error) return this.json(res, 400, { error: library.error });
+          if ((library.value.libraryRole || library.value.libraryInstructions) && !api.listLibrary) {
+            return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para usar a biblioteca." });
+          }
           const run = await api.spawnChat({
             title: String(body.title || "Chat do celular"), prompt: body.prompt ? String(body.prompt) : undefined,
             floor: String(body.floor || "Geral"),
             projectId: body.projectId ? String(body.projectId) : undefined,
             role: body.role === "orchestrator" ? "orchestrator" : undefined,
+            ...library.value,
           });
           const pen = body.addCard === false ? null : this.app.plugins.plugins["pen-notes"]?.api;
           if (pen) await pen.addAgentToFloor(String(body.floor || "Geral"), { title: String(body.title || "Chat do celular"), runPath: run });
@@ -400,7 +439,8 @@ module.exports = class IdroidBridge extends Plugin {
           return this.json(res, 404, { error: "unknown endpoint" });
       }
     } catch (e) {
-      return this.json(res, 500, { error: String(e.message || e) });
+      const status = e && (e.code === "library-not-found" || e.name === "LibraryNotFoundError") ? 400 : 500;
+      return this.json(res, status, { error: String(e.message || e) });
     }
   }
 

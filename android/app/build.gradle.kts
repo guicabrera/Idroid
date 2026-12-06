@@ -80,4 +80,6 @@ dependencies {
     implementation(libs.termux.terminal.emulator)
     implementation(libs.termux.terminal.view)
     implementation(libs.jsch)
+
+    testImplementation(libs.junit)
 }
