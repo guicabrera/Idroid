@@ -100,6 +100,7 @@ import com.idroid.app.data.PairingConfig
 import com.idroid.app.data.PeerDevice
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -143,6 +144,22 @@ data class OrchRun(
     val lastActivityAt: String? = null,
     val contextPct: Double? = null,
     val sessions: Int = 1,
+    val ask: OrchAsk? = null,
+)
+
+/** Pergunta tipada pendente (orchestrator_ask, ADR-0013 do orquestrador). */
+@Serializable
+data class OrchAskOption(val label: String, val description: String? = null)
+
+@Serializable
+data class OrchAsk(
+    val id: String,
+    val question: String,
+    val kind: String = "approve",
+    val options: List<OrchAskOption> = emptyList(),
+    @SerialName("allow_edit") val allowEdit: Boolean = false,
+    @SerialName("default") val defaultValue: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
 )
 
 @Serializable
@@ -917,7 +934,18 @@ fun AgentsScreen(
                     }
                 }
             }
-            items(inbox, key = { "inbox:" + it.path }) { r -> RunRow(r, onClick = { openRun(r) }, subtitle = if (inFloor) null else r.floor) }
+            items(inbox, key = { "inbox:" + it.path }) { r ->
+                val q = r.ask
+                if (q == null) RunRow(r, onClick = { openRun(r) }, subtitle = if (inFloor) null else r.floor)
+                else AskCard(r, q, enabled = busy == null, onOpen = { openRun(r) }) { decision, value, note ->
+                    val body = buildJsonObject {
+                        put("run", r.path); put("id", q.id); put("decision", decision)
+                        if (value != null) put("value", value)
+                        if (note.isNotBlank()) put("note", note.trim())
+                    }.toString()
+                    act("Respondendo…", "POST", "/orchestrator/answer", body)
+                }
+            }
 
             if (!inFloor && s != null) {
                 item {
@@ -1247,6 +1275,64 @@ private fun ArchivedRow(title: String, meta: String, isFloor: Boolean, enabled: 
                 Icon(Icons.Outlined.Unarchive, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Restaurar")
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun AskCard(
+    run: OrchRun,
+    ask: OrchAsk,
+    enabled: Boolean,
+    onOpen: () -> Unit,
+    answer: (decision: String, value: String?, note: String) -> Unit,
+) {
+    var editing by remember(ask.id) { mutableStateOf(ask.kind == "text") }
+    var value by remember(ask.id) { mutableStateOf(ask.defaultValue.orEmpty()) }
+    var note by remember(ask.id) { mutableStateOf("") }
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.clickable(onClick = onOpen),
+            ) {
+                StatusDot(Color(0xFFF97316))
+                Text(run.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+            Text(ask.question, style = MaterialTheme.typography.bodyMedium)
+            if (ask.kind == "choice") ask.options.forEach { o ->
+                OutlinedButton(onClick = { answer("choice", o.label, note) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(o.label)
+                        o.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+            }
+            if (editing) OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text(if (ask.kind == "text") "Resposta" else "Versão editada") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2,
+            )
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = { Text("Nota opcional") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { answer("reject", null, note) }, enabled = enabled) { Text("Rejeitar") }
+                if (ask.kind == "approve" && ask.allowEdit && !editing) {
+                    TextButton(onClick = { editing = true }, enabled = enabled) { Text("Editar") }
+                }
+                if (editing) Button(onClick = { answer("edit", value, note) }, enabled = enabled && value.isNotBlank()) {
+                    Text(if (ask.kind == "text") "Responder" else "Aprovar editado")
+                } else if (ask.kind == "approve") Button(onClick = { answer("approve", null, note) }, enabled = enabled) { Text("Aprovar") }
             }
         }
     }

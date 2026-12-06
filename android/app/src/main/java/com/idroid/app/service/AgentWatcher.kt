@@ -72,7 +72,7 @@ class AgentWatcher(private val context: Context) {
     private fun notifyNew(state: OrchState) {
         val waiting = buildList {
             state.runs.filter { it.status == "needs-input" || it.live == "awaiting_permission" }.forEach {
-                add(Triple("run:${it.path}:${it.updated}", it.title, if (it.live == "awaiting_permission") "pede permissão" else "tem uma pergunta para você"))
+                add(Triple("run:${it.path}:${it.updated}", it.title, if (it.live == "awaiting_permission") "pede permissão" else it.ask?.question ?: "tem uma pergunta para você"))
             }
             state.gates.forEach { add(Triple("gate:${it.id}", "${it.fromTitle} → ${it.toTitle}", "mensagem aguardando aprovação no gate")) }
         }

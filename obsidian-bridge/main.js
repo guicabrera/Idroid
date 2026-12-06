@@ -85,6 +85,24 @@ function libraryInput(body) {
 
 const LIVENESS = ["working", "idle", "waiting", "stalled", "no-session", "not-started"];
 
+// Contrato fixo com o app Android (ADR-0013 do orquestrador): mesmos campos do frontmatter `ask` da run note.
+function askWire(ask) {
+  if (!ask || typeof ask.id !== "string" || typeof ask.question !== "string") return null;
+  const kind = ["approve", "choice", "text"].includes(ask.kind) ? ask.kind : "approve";
+  return {
+    id: ask.id,
+    question: ask.question,
+    kind,
+    options: Array.isArray(ask.options)
+      ? ask.options.filter((o) => o && typeof o.label === "string").map((o) => ({ label: o.label, description: typeof o.description === "string" ? o.description : null }))
+      : [],
+    allow_edit: ask.allowEdit === true,
+    default: typeof ask.defaultValue === "string" ? ask.defaultValue : null,
+    asked_at: ask.askedAt || null,
+    expires_at: ask.expiresAt || null,
+  };
+}
+
 module.exports = class IdroidBridge extends Plugin {
   async onload() {
     this.version = 0;
@@ -142,7 +160,7 @@ module.exports = class IdroidBridge extends Plugin {
   orchestratorSignature() {
     try {
       const api = this.orchestrator();
-      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}:${r.hibernated ? 1 : 0}:${typeof r.contextPct === "number" ? r.contextPct : ""}:${r.sessions || 1}:${r.totalCostUsd || 0}`).join("|")
+      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}:${r.hibernated ? 1 : 0}:${typeof r.contextPct === "number" ? r.contextPct : ""}:${r.sessions || 1}:${r.totalCostUsd || 0}:${r.ask?.id || ""}`).join("|")
         + "#" + api.pendingGates().map((g) => g.id).join(",");
     } catch (_) {
       return "";
@@ -170,6 +188,8 @@ module.exports = class IdroidBridge extends Plugin {
       costUsd: typeof r.costUsd === "number" ? r.costUsd : 0,
       totalCostUsd: typeof r.totalCostUsd === "number" ? r.totalCostUsd : (typeof r.costUsd === "number" ? r.costUsd : 0),
       budgetUsd: typeof r.budgetUsd === "number" && r.budgetUsd > 0 ? r.budgetUsd : null,
+      // ADR-0013 do orquestrador: pergunta tipada pendente (orchestrator_ask); plugin antigo → null.
+      ask: askWire(r.ask),
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
@@ -386,6 +406,18 @@ module.exports = class IdroidBridge extends Plugin {
           const state = this.orchestratorState();
           state.links = await this.orchestratorLinks(state.runs);
           return this.json(res, 200, state);
+        }
+        case "POST /orchestrator/answer": {
+          if (typeof api.answerAsk !== "function") return this.json(res, 501, { error: "Atualize o Copilot Orchestrator (sem answerAsk)." });
+          const answer = { decision: String(body.decision || "") };
+          if (typeof body.value === "string") answer.value = body.value;
+          if (typeof body.note === "string" && body.note.trim()) answer.note = body.note.trim();
+          try {
+            const result = await api.answerAsk(String(body.run), String(body.id), answer);
+            return this.json(res, 200, { ok: true, answer: result });
+          } catch (e) {
+            return this.json(res, 409, { ok: false, error: String(e.message || e) });
+          }
         }
         case "POST /orchestrator/gate": {
           const ok = body.approve ? await api.approveGate(String(body.id)) : await api.rejectGate(String(body.id));
