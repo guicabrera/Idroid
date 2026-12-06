@@ -1,5 +1,8 @@
 package com.idroid.app.ui
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -281,7 +284,7 @@ fun AgentsScreen(
         scope.launch {
             runCatching { call(method, path, body).also(after) }
                 .onSuccess { error = null; reload++ }
-                .onFailure { error = it.message }
+                .onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo." }
             busy = null
         }
     }
@@ -298,7 +301,7 @@ fun AgentsScreen(
                 val answer = call("POST", "/orchestrator/reopen", buildJsonObject { put("run", run.path) }.toString())
                 json.parseToJsonElementSafe(answer.orchJsonLine())
             }.onSuccess { s -> if (s != null) onOpenChat(s, run.title); error = null; reload++ }
-                .onFailure { error = it.message }
+                .onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo." }
             busy = null
         }
     }
@@ -308,7 +311,7 @@ fun AgentsScreen(
         scope.launch {
             runCatching { OrchHibernate.parse(call("POST", "/orchestrator/hibernate", OrchHibernate.body(run.path))) }
                 .onSuccess { res -> error = OrchHibernate.message(res); if (res == HibernateResult.Ok) reload++ }
-                .onFailure { error = it.message }
+                .onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo." }
             busy = null
         }
     }
@@ -327,7 +330,7 @@ fun AgentsScreen(
                         reload++; archivedReload++
                     }
                 }
-                .onFailure { error = it.message }
+                .onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo." }
             busy = null
         }
     }
@@ -341,7 +344,7 @@ fun AgentsScreen(
                     error = OrchArchive.message(res)
                     if (res == ArchiveResult.Ok) { notice = "“$title” restaurado."; reload++; archivedReload++ }
                 }
-                .onFailure { error = it.message }
+                .onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo." }
             busy = null
         }
     }
@@ -419,7 +422,7 @@ fun AgentsScreen(
         scope.launch {
             runCatching { call("POST", "/orchestrator/reopen", buildJsonObject { put("run", run.path) }.toString()) }
                 .onSuccess { error = null; reload++ }
-                .onFailure { error = it.message }
+                .onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo." }
             busy = null
         }
     }
@@ -442,7 +445,7 @@ fun AgentsScreen(
                         },
                     )
                 }
-                .onFailure { error = it.message; delay(3000) }
+                .onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo."; delay(3000) }
         }
     }
 
@@ -705,7 +708,7 @@ fun AgentsScreen(
                     autoCompact = it.autoCompact; compactPct = it.compactThreshold.toString(); archiveDays = it.autoArchiveDays.toString()
                     rotateOn = it.rotateOnContext; rotatePct = it.rotateThreshold.toString(); stallMin = it.stallAfterMinutes.toString()
                 }
-            }.onFailure { error = it.message }
+            }.onFailure { error = it.message ?: "Falhou sem detalhe; tente de novo." }
         }
         val policyLabel = mapOf("orchestrators" to "Só orquestradores", "all" to "Qualquer chat", "none" to "Ninguém")
         AlertDialog(
@@ -872,7 +875,7 @@ fun AgentsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            error?.let { item { ErrorBanner(it) } }
+            error?.let { item { ErrorBanner(it) { error = null } } }
             if (error == null) notice?.let { item { NoticeBanner(it) { notice = null } } }
             if (s == null && error == null) item {
                 Text("Conectando ao Mac…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
@@ -1102,13 +1105,20 @@ private fun EmptyHint(text: String) {
 }
 
 @Composable
-private fun ErrorBanner(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(12.dp),
-    )
+private fun ErrorBanner(text: String, onDismiss: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer)
+            .padding(start = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+        )
+        if (onDismiss != null) TextButton(onClick = onDismiss) { Text("Fechar", color = MaterialTheme.colorScheme.onErrorContainer) }
+    }
 }
 
 @Composable
