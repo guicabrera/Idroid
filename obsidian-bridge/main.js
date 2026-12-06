@@ -110,8 +110,13 @@ module.exports = class IdroidBridge extends Plugin {
     } catch (_) {}
   }
 
+  copilotPlugin() {
+    const all = this.app.plugins.plugins;
+    return all["copilot-orchestrator"] || all.copilot;
+  }
+
   copilot() {
-    const plugin = this.app.plugins.plugins.copilot;
+    const plugin = this.copilotPlugin();
     const manager = plugin && plugin.agentSessionManager;
     if (!manager) throw new Error("Copilot's agent chat isn't running in Obsidian");
     return manager;
@@ -248,7 +253,7 @@ module.exports = class IdroidBridge extends Plugin {
       const wanted = String(body.path || "").normalize("NFC");
       const chat = (await this.history()).find((c) => c.path.normalize("NFC") === wanted);
       if (!chat) return this.json(res, 404, { error: "saved chat not found" });
-      await this.app.plugins.plugins.copilot.loadChatById(chat.path);
+      await this.copilotPlugin().loadChatById(chat.path);
       this.watch();
       return this.json(res, 200, { session: m.activeSessionId });
     }
