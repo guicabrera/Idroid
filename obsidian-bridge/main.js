@@ -445,6 +445,22 @@ module.exports = class IdroidBridge extends Plugin {
           if (!api.setFloorInstructions) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para editar instruções de floor." });
           await api.setFloorInstructions(String(body.floor), String(body.text || ""));
           return this.json(res, 200, {});
+        case "POST /orchestrator/floor": {
+          if (!api.createFloor) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para criar floors." });
+          const name = typeof body.name === "string" ? body.name.trim() : "";
+          if (!name) return this.json(res, 400, { error: "name is required" });
+          try {
+            const floor = await api.createFloor({
+              name,
+              projectId: body.projectId ? String(body.projectId) : null,
+              brief: typeof body.brief === "string" ? body.brief : undefined,
+              reuse: body.reuse === true,
+            });
+            return this.json(res, 200, floor);
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
         case "POST /orchestrator/role":
           await api.setRole(String(body.run), body.role === "orchestrator" ? "orchestrator" : "worker");
           return this.json(res, 200, {});
