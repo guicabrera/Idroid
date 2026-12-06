@@ -360,7 +360,8 @@ module.exports = class IdroidBridge extends Plugin {
         case "POST /orchestrator/reopen":
           return this.json(res, 200, { session: await api.reopen(String(body.run)) });
         case "POST /orchestrator/move-floor":
-          await api.moveFloorToProject(String(body.floor), body.projectId ? String(body.projectId) : null);
+          // Orchestrator mais antigo (antes do Cmd+R) só tem setFloorProject.
+          await (api.moveFloorToProject || api.setFloorProject)(String(body.floor), body.projectId ? String(body.projectId) : null);
           return this.json(res, 200, {});
         case "POST /orchestrator/pause":
           await api.setFloorPaused(String(body.floor), !!body.paused);
