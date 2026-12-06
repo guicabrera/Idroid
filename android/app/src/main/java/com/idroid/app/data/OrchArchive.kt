@@ -35,7 +35,7 @@ sealed interface ArchivedListResult {
 object OrchArchive {
     const val OUTDATED_MESSAGE = "O plugin Copilot Orchestrator do Mac não sabe arquivar: atualize o plugin no Mac e recarregue o Obsidian."
 
-    private val outdatedHints = listOf("501", "not implemented", "não implementad", "nao implementad", "not found", "404", "unknown route", "rota desconhecida", "cannot post", "cannot get", "atualize")
+    private val outdatedHints = listOf("501", "not implemented", "não implementad", "nao implementad", "not found", "404", "unknown route", "unknown endpoint", "rota desconhecida", "cannot post", "cannot get", "atualize")
     private val json = Json { ignoreUnknownKeys = true }
 
     fun runBody(path: String, reason: String? = null): String =

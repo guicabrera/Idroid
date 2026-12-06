@@ -27,7 +27,7 @@ object OrchSession {
     /** Handoff writes a summary first: the bridge may take ~90 s. */
     const val NEW_SESSION_TIMEOUT_S = 120
 
-    private val outdatedHints = listOf("501", "not implemented", "não implementad", "not found", "404", "unknown route", "rota desconhecida", "cannot post", "recarregue")
+    private val outdatedHints = listOf("501", "not implemented", "não implementad", "not found", "404", "unknown route", "unknown endpoint", "rota desconhecida", "cannot post", "recarregue")
 
     fun compactBody(run: String): String = buildJsonObject { put("run", run) }.toString()
 

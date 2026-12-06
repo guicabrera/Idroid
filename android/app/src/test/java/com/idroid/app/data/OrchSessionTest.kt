@@ -19,6 +19,7 @@ class OrchSessionTest {
     @Test fun outdated() {
         assertEquals(SessionResult.Outdated, OrchSession.parse("{\"error\":\"501: recarregue o Obsidian do Mac (Cmd+R)\"}"))
         assertEquals(SessionResult.Outdated, OrchSession.parse("404 page not found"))
+        assertEquals(SessionResult.Outdated, OrchSession.parse("{\"error\":\"unknown endpoint\"}"))
         assertTrue(OrchSession.message(SessionResult.Outdated)!!.contains("atualize"))
         assertNull(OrchSession.message(SessionResult.Ok(null)))
     }
