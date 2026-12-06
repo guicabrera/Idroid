@@ -88,6 +88,10 @@ import com.idroid.app.data.ArchivedListResult
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Unarchive
 import com.idroid.app.data.OrchLibrary
+import com.idroid.app.data.NewSessionMode
+import com.idroid.app.data.OrchSession
+import com.idroid.app.data.RotationSettings
+import com.idroid.app.data.SessionResult
 import com.idroid.app.data.OrchLiveness
 import com.idroid.app.data.OrchModel
 import com.idroid.app.data.OrchModels
@@ -137,6 +141,8 @@ data class OrchRun(
     val waitingFor: List<String> = emptyList(),
     val pendingInbox: Int? = null,
     val lastActivityAt: String? = null,
+    val contextPct: Double? = null,
+    val sessions: Int = 1,
 )
 
 @Serializable
@@ -163,6 +169,9 @@ data class OrchSettings(
     val maxLiveChats: Int = 6,
     val autoCompact: Boolean = false,
     val compactThreshold: Int = 60,
+    val rotateOnContext: Boolean = false,
+    val rotateThreshold: Int = 70,
+    val stallAfterMinutes: Int = 15,
 )
 
 @Serializable
@@ -240,6 +249,7 @@ fun AgentsScreen(
     var archivedList by remember { mutableStateOf<ArchivedListResult?>(null) }
     var archivedReload by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var sessionAsk by remember { mutableStateOf<SessionAsk?>(null) }
 
     suspend fun call(method: String, path: String, body: String? = null): String {
         val out = StringBuilder()
@@ -338,6 +348,52 @@ fun AgentsScreen(
             },
             confirmButton = { Button(onClick = { archiveAsk = null; archive(ask) }, enabled = busy == null) { Text("Arquivar") } },
             dismissButton = { TextButton(onClick = { archiveAsk = null }) { Text("Cancelar") } },
+        )
+    }
+
+    suspend fun callLong(path: String, body: String): String {
+        val out = StringBuilder()
+        val result = api.execCommand(pairing, device.id, ExecRequest(command = OrchSession.longCallCommand(path), input = body)) { out.append(it) }
+        if (result.exit != 0) throw IllegalStateException(out.toString().trim().ifEmpty { if (result.exit == 28) "Tempo esgotado esperando o Mac (120 s)." else "bridge saiu com ${result.exit}" })
+        return out.toString().trim()
+    }
+
+    fun session(run: OrchRun, mode: NewSessionMode?, objective: String? = null) {
+        busy = OrchSession.busyLabel(mode)
+        notice = null
+        scope.launch {
+            runCatching {
+                OrchSession.parse(
+                    if (mode == null) call("POST", "/orchestrator/compact", OrchSession.compactBody(run.path))
+                    else callLong("/orchestrator/new-session", OrchSession.newSessionBody(run.path, mode, objective)),
+                )
+            }.onSuccess { res ->
+                error = OrchSession.message(res)
+                if (res is SessionResult.Ok) { notice = OrchSession.doneNotice(mode, run.title); reload++ }
+            }.onFailure { error = it.message ?: "falha na sessão" }
+            busy = null
+        }
+    }
+
+    sessionAsk?.let { ask ->
+        var objective by remember(ask) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { sessionAsk = null },
+            title = { Text(if (ask.mode == NewSessionMode.CLEAN) "Nova sessão limpa?" else "Nova sessão com resumo?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (ask.mode == NewSessionMode.CLEAN) "“${ask.run.title}” recomeça sem o histórico da conversa; o run e o objetivo continuam."
+                        else "O Mac gera um resumo de “${ask.run.title}” e abre uma sessão nova com ele. Pode levar até 1 min e meio.",
+                    )
+                    if (ask.mode == NewSessionMode.CLEAN) OutlinedTextField(
+                        objective, { objective = it }, minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Objetivo (vazio = manter o atual)") },
+                    )
+                }
+            },
+            confirmButton = { Button(onClick = { sessionAsk = null; session(ask.run, ask.mode, objective) }, enabled = busy == null) { Text("Abrir nova sessão") } },
+            dismissButton = { TextButton(onClick = { sessionAsk = null }) { Text("Cancelar") } },
         )
     }
 
@@ -616,6 +672,9 @@ fun AgentsScreen(
         var autoCompact by remember { mutableStateOf(false) }
         var compactPct by remember { mutableStateOf("60") }
         var archiveDays by remember { mutableStateOf("0") }
+        var rotateOn by remember { mutableStateOf(false) }
+        var rotatePct by remember { mutableStateOf("70") }
+        var stallMin by remember { mutableStateOf("15") }
         val inFloorCfg = floor != ALL_FLOORS
         LaunchedEffect(Unit) {
             runCatching {
@@ -627,6 +686,7 @@ fun AgentsScreen(
                     policy = it.spawnPolicy; maxChildren = it.maxChildren; maxDepth = it.maxDepth
                     hibMinutes = it.hibernateAfterMinutes.toString(); maxLive = it.maxLiveChats.toString()
                     autoCompact = it.autoCompact; compactPct = it.compactThreshold.toString(); archiveDays = it.autoArchiveDays.toString()
+                    rotateOn = it.rotateOnContext; rotatePct = it.rotateThreshold.toString(); stallMin = it.stallAfterMinutes.toString()
                 }
             }.onFailure { error = it.message }
         }
@@ -697,6 +757,22 @@ fun AgentsScreen(
                         )
                         act("Salvando memória…", "POST", "/orchestrator/settings", OrchHibernate.settingsPatch(m))
                     }, enabled = busy == null) { Text("Salvar memória e arquivamento") }
+                    Text("SESSÕES E CONTEXTO", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Abrir nova sessão com resumo ao encher o contexto", Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = rotateOn, onCheckedChange = { rotateOn = it })
+                    }
+                    NumField("Trocar de sessão acima de (% do contexto)", rotatePct) { rotatePct = it }
+                    NumField("Considerar travado após (min sem atividade, 0 desliga)", stallMin) { stallMin = it }
+                    OutlinedButton(onClick = {
+                        val cur = c.settings ?: OrchSettings()
+                        val rs = RotationSettings(
+                            rotateOnContext = rotateOn,
+                            rotateThreshold = OrchHibernate.parseInt(rotatePct, cur.rotateThreshold),
+                            stallAfterMinutes = OrchHibernate.parseInt(stallMin, cur.stallAfterMinutes),
+                        )
+                        act("Salvando sessões…", "POST", "/orchestrator/settings", OrchSession.settingsPatch(rs))
+                    }, enabled = busy == null) { Text("Salvar sessões e contexto") }
                     Text("TEAMMATES (PERSONAS)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (c.teammates.isEmpty()) {
                         Text("Nenhum teammate ainda. Crie no Mac: Agentes → Configurar agentes → Nova persona.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -928,6 +1004,9 @@ fun AgentsScreen(
                     act(if (role == "orchestrator") "Tornando orquestrador…" else "Tornando executor…", "POST", "/orchestrator/role", buildJsonObject { put("run", r.path); put("role", role) }.toString())
                 } }
                 val askArchive = { r: OrchRun -> { if (busy == null) archiveAsk = ArchiveAsk(floor = false, target = r.path, title = r.title) } }
+                val askSession = { r: OrchRun -> { mode: NewSessionMode? ->
+                    if (busy == null) { if (mode == null) session(r, null) else sessionAsk = SessionAsk(r, mode) }
+                } }
                 val childrenOf = { r: OrchRun ->
                     runs.filter { it.role != "orchestrator" && (it.parent == key(r.path) || linked(r.path, it.path)) }
                 }
@@ -935,18 +1014,18 @@ fun AgentsScreen(
                 val others = runs.filter { it.role != "orchestrator" && it.path !in nested }.sortedByDescending { it.updated ?: "" }
                 if (orchestrators.isNotEmpty()) item { SectionHeader("Orquestradores", orchestrators.size) }
                 orchestrators.forEach { o ->
-                    item(key = "orch:" + o.path) { RunRow(o, onClick = { openRun(o) }, connections = connText(o), onSetRole = setRole(o), onHibernate = { hibernate(o) }, onReopen = { reopen(o) }, onArchive = askArchive(o)) }
+                    item(key = "orch:" + o.path) { RunRow(o, onClick = { openRun(o) }, connections = connText(o), onSetRole = setRole(o), onHibernate = { hibernate(o) }, onReopen = { reopen(o) }, onArchive = askArchive(o), onSession = askSession(o)) }
                     childrenOf(o).forEach { c ->
                         item(key = "child:" + o.path + ":" + c.path) {
                             Row(Modifier.padding(start = 20.dp)) {
                                 Box(Modifier.padding(top = 8.dp, end = 8.dp).width(2.dp).height(48.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                                Box(Modifier.weight(1f)) { RunRow(c, onClick = { openRun(c) }, connections = connText(c), onSetRole = setRole(c), onHibernate = { hibernate(c) }, onReopen = { reopen(c) }, onArchive = askArchive(c)) }
+                                Box(Modifier.weight(1f)) { RunRow(c, onClick = { openRun(c) }, connections = connText(c), onSetRole = setRole(c), onHibernate = { hibernate(c) }, onReopen = { reopen(c) }, onArchive = askArchive(c), onSession = askSession(c)) }
                             }
                         }
                     }
                 }
                 if (others.isNotEmpty()) item { SectionHeader("Chats", others.size) }
-                items(others, key = { it.path }) { r -> RunRow(r, onClick = { openRun(r) }, connections = connText(r), onSetRole = setRole(r), onHibernate = { hibernate(r) }, onReopen = { reopen(r) }, onArchive = askArchive(r)) }
+                items(others, key = { it.path }) { r -> RunRow(r, onClick = { openRun(r) }, connections = connText(r), onSetRole = setRole(r), onHibernate = { hibernate(r) }, onReopen = { reopen(r) }, onArchive = askArchive(r), onSession = askSession(r)) }
                 if (runs.isEmpty()) item { EmptyHint("Nenhum chat neste floor ainda. Toque em “Novo chat aqui”.") }
             }
         }
@@ -1022,7 +1101,9 @@ private fun RunRow(
     onHibernate: (() -> Unit)? = null,
     onReopen: (() -> Unit)? = null,
     onArchive: (() -> Unit)? = null,
+    onSession: ((NewSessionMode?) -> Unit)? = null,
 ) {
+    var sessionMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val color = statusColor(r)
     val orchestrator = r.role == "orchestrator"
@@ -1036,7 +1117,8 @@ private fun RunRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CountBadge(OrchLiveness.label(r.status, r.live, r.liveness, r.waitingFor), color)
+                    CountBadge(OrchLiveness.label(r.status, r.live, r.liveness, r.waitingFor) + (OrchSession.contextLabel(r.contextPct)?.let { " $it" } ?: ""), if (OrchSession.contextAlert(r.contextPct)) Color(0xFFF97316) else color)
+                    OrchSession.sessionsLabel(r.sessions)?.let { CountBadge(it, MaterialTheme.colorScheme.onSurfaceVariant) }
                     OrchLiveness.pendingLabel(r.pendingInbox)?.let { CountBadge(it, Color(0xFFF97316)) }
                     if (orchestrator) CountBadge("orquestrador", Color(0xFF8B5CF6))
                     if (r.archived) CountBadge("arquivado", Color(0xFF78716C))
@@ -1046,6 +1128,9 @@ private fun RunRow(
                 val meta = listOfNotNull(subtitle, r.agent, OrchLiveness.waitingDetail(r.waitingFor)).joinToString(" · ")
                 if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 if (!connections.isNullOrBlank()) Text(connections, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (onSession != null && OrchSession.showNextDemand(r.role, r.status)) {
+                    OutlinedButton(onClick = { onSession(NewSessionMode.HANDOFF) }, modifier = Modifier.padding(top = 4.dp)) { Text("Nova sessão para a próxima demanda") }
+                }
             }
             if (onSetRole != null) Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Mais opções") }
@@ -1054,11 +1139,18 @@ private fun RunRow(
                     if (!r.hibernated && onHibernate != null) DropdownMenuItem(text = { Text("Hibernar agora") }, onClick = { menu = false; onHibernate() })
                     if (onReopen != null) DropdownMenuItem(text = { Text("Reabrir") }, onClick = { menu = false; onReopen() })
                     if (!r.archived && onArchive != null) DropdownMenuItem(text = { Text("Arquivar…") }, onClick = { menu = false; onArchive() })
+                    if (onSession != null) DropdownMenuItem(text = { Text("Sessão ▸") }, onClick = { menu = false; sessionMenu = true })
                     if (orchestrator) {
                         DropdownMenuItem(text = { Text("Tornar executor") }, onClick = { menu = false; onSetRole("worker") })
                     } else {
                         DropdownMenuItem(text = { Text("Tornar orquestrador") }, onClick = { menu = false; onSetRole("orchestrator") })
                     }
+                }
+                if (onSession != null) DropdownMenu(expanded = sessionMenu, onDismissRequest = { sessionMenu = false }) {
+                    Text("Sessão", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    DropdownMenuItem(text = { Text("Compactar") }, onClick = { sessionMenu = false; onSession(null) })
+                    DropdownMenuItem(text = { Text("Nova sessão com resumo…") }, onClick = { sessionMenu = false; onSession(NewSessionMode.HANDOFF) })
+                    DropdownMenuItem(text = { Text("Nova sessão limpa…") }, onClick = { sessionMenu = false; onSession(NewSessionMode.CLEAN) })
                 }
             } else {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 10.dp))
@@ -1073,6 +1165,9 @@ private fun Json.parseToJsonElementSafe(line: String): String? =
         val obj = parseToJsonElement(line) as? kotlinx.serialization.json.JsonObject
         (obj?.get("session") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }.getOrNull()
+
+/** Pending new-session confirmation. */
+private data class SessionAsk(val run: OrchRun, val mode: NewSessionMode)
 
 /** Pending archive confirmation: a run (path) or a whole floor (name). */
 private data class ArchiveAsk(val floor: Boolean, val target: String, val title: String)
