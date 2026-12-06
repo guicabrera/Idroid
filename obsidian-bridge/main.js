@@ -140,7 +140,7 @@ module.exports = class IdroidBridge extends Plugin {
   orchestratorSignature() {
     try {
       const api = this.orchestrator();
-      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}`).join("|")
+      return api.listRuns().map((r) => `${r.path}:${r.status}:${r.live || ""}:${r.updated || ""}:${r.hibernated ? 1 : 0}`).join("|")
         + "#" + api.pendingGates().map((g) => g.id).join(",");
     } catch (_) {
       return "";
@@ -153,6 +153,7 @@ module.exports = class IdroidBridge extends Plugin {
       path: r.path, title: r.title, status: r.status, floor: r.floor, live: r.live || null,
       sessionId: r.live ? r.sessionId : null, updated: r.updated || null, agent: r.agent || null,
       role: r.role || "worker", projectId: r.projectId || null, parent: r.parent || null,
+      hibernated: !!r.hibernated,
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
@@ -398,8 +399,20 @@ module.exports = class IdroidBridge extends Plugin {
           await api.setRole(String(body.run), body.role === "orchestrator" ? "orchestrator" : "worker");
           return this.json(res, 200, {});
         case "POST /orchestrator/pause":
-          await api.setFloorPaused(String(body.floor), !!body.paused);
+          await api.setFloorPaused(String(body.floor), !!body.paused, { hibernate: !!body.hibernate });
           return this.json(res, 200, {});
+        case "POST /orchestrator/hibernate": {
+          if (!api.hibernate) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R) para hibernar chats." });
+          const run = String(body.run || "");
+          const blocker = api.hibernateBlocker ? api.hibernateBlocker(run) : null;
+          if (blocker) return this.json(res, 409, { error: `Não dá para hibernar: ${blocker}.` });
+          try {
+            await api.hibernate(run);
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+          return this.json(res, 200, { ok: true });
+        }
         case "GET /orchestrator/library": {
           if (!api.listLibrary) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para usar a biblioteca." });
           const items = api.listLibrary(url.searchParams.get("projectId") || null).map((item) => ({

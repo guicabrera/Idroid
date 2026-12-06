@@ -78,6 +78,9 @@ import com.idroid.app.data.ExecRequest
 import com.idroid.app.data.LibraryItem
 import com.idroid.app.data.LibraryPreview
 import com.idroid.app.data.LibraryResult
+import com.idroid.app.data.HibernateResult
+import com.idroid.app.data.MemorySettings
+import com.idroid.app.data.OrchHibernate
 import com.idroid.app.data.OrchLibrary
 import com.idroid.app.data.PairingConfig
 import com.idroid.app.data.PeerDevice
@@ -118,6 +121,7 @@ data class OrchRun(
     val role: String? = null,
     val projectId: String? = null,
     val parent: String? = null,
+    val hibernated: Boolean = false,
 )
 
 @Serializable
@@ -140,6 +144,10 @@ data class OrchSettings(
     val maxChildren: Int = 5,
     val maxDepth: Int = 2,
     val autoArchiveDays: Int = 0,
+    val hibernateAfterMinutes: Int = 10,
+    val maxLiveChats: Int = 6,
+    val autoCompact: Boolean = false,
+    val compactThreshold: Int = 60,
 )
 
 @Serializable
@@ -242,7 +250,7 @@ fun AgentsScreen(
 
     fun openRun(run: OrchRun) {
         val session = run.sessionId
-        if (session != null) {
+        if (session != null && !run.hibernated) {
             onOpenChat(session, run.title)
             return
         }
@@ -252,6 +260,26 @@ fun AgentsScreen(
                 val answer = call("POST", "/orchestrator/reopen", buildJsonObject { put("run", run.path) }.toString())
                 json.parseToJsonElementSafe(answer.orchJsonLine())
             }.onSuccess { s -> if (s != null) onOpenChat(s, run.title); error = null; reload++ }
+                .onFailure { error = it.message }
+            busy = null
+        }
+    }
+
+    fun hibernate(run: OrchRun) {
+        busy = "Hibernando “${run.title}”…"
+        scope.launch {
+            runCatching { OrchHibernate.parse(call("POST", "/orchestrator/hibernate", OrchHibernate.body(run.path))) }
+                .onSuccess { res -> error = OrchHibernate.message(res); if (res == HibernateResult.Ok) reload++ }
+                .onFailure { error = it.message }
+            busy = null
+        }
+    }
+
+    fun reopen(run: OrchRun) {
+        busy = "Reabrindo “${run.title}”…"
+        scope.launch {
+            runCatching { call("POST", "/orchestrator/reopen", buildJsonObject { put("run", run.path) }.toString()) }
+                .onSuccess { error = null; reload++ }
                 .onFailure { error = it.message }
             busy = null
         }
@@ -447,6 +475,11 @@ fun AgentsScreen(
         var policyMenu by remember { mutableStateOf(false) }
         var childMenu by remember { mutableStateOf(false) }
         var depthMenu by remember { mutableStateOf(false) }
+        var hibMinutes by remember { mutableStateOf("10") }
+        var maxLive by remember { mutableStateOf("6") }
+        var autoCompact by remember { mutableStateOf(false) }
+        var compactPct by remember { mutableStateOf("60") }
+        var archiveDays by remember { mutableStateOf("0") }
         val inFloorCfg = floor != ALL_FLOORS
         LaunchedEffect(Unit) {
             runCatching {
@@ -454,7 +487,11 @@ fun AgentsScreen(
             }.onSuccess { c ->
                 config = c
                 brief = c.floorInstructions.orEmpty()
-                c.settings?.let { policy = it.spawnPolicy; maxChildren = it.maxChildren; maxDepth = it.maxDepth }
+                c.settings?.let {
+                    policy = it.spawnPolicy; maxChildren = it.maxChildren; maxDepth = it.maxDepth
+                    hibMinutes = it.hibernateAfterMinutes.toString(); maxLive = it.maxLiveChats.toString()
+                    autoCompact = it.autoCompact; compactPct = it.compactThreshold.toString(); archiveDays = it.autoArchiveDays.toString()
+                }
             }.onFailure { error = it.message }
         }
         val policyLabel = mapOf("orchestrators" to "Só orquestradores", "all" to "Qualquer chat", "none" to "Ninguém")
@@ -504,6 +541,26 @@ fun AgentsScreen(
                         }.toString()
                         act("Salvando…", "POST", "/orchestrator/settings", patch)
                     }, enabled = busy == null) { Text("Salvar orquestração") }
+                    Text("MEMÓRIA E ARQUIVAMENTO", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    NumField("Hibernar chats ociosos após (min, 0 desliga)", hibMinutes) { hibMinutes = it }
+                    NumField("Máximo de chats vivos", maxLive) { maxLive = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Compactar sozinho chats longos", Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = autoCompact, onCheckedChange = { autoCompact = it })
+                    }
+                    NumField("Compactar acima de (% do contexto)", compactPct) { compactPct = it }
+                    NumField("Arquivar runs após (dias, 0 desliga)", archiveDays) { archiveDays = it }
+                    OutlinedButton(onClick = {
+                        val cur = c.settings ?: OrchSettings()
+                        val m = MemorySettings(
+                            hibernateAfterMinutes = OrchHibernate.parseInt(hibMinutes, cur.hibernateAfterMinutes),
+                            maxLiveChats = OrchHibernate.parseInt(maxLive, cur.maxLiveChats),
+                            autoCompact = autoCompact,
+                            compactThreshold = OrchHibernate.parseInt(compactPct, cur.compactThreshold),
+                            autoArchiveDays = OrchHibernate.parseInt(archiveDays, cur.autoArchiveDays),
+                        )
+                        act("Salvando memória…", "POST", "/orchestrator/settings", OrchHibernate.settingsPatch(m))
+                    }, enabled = busy == null) { Text("Salvar memória e arquivamento") }
                     Text("TEAMMATES (PERSONAS)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (c.teammates.isEmpty()) {
                         Text("Nenhum teammate ainda. Crie no Mac: Agentes → Configurar agentes → Nova persona.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -711,18 +768,18 @@ fun AgentsScreen(
                 val others = runs.filter { it.role != "orchestrator" && it.path !in nested }.sortedByDescending { it.updated ?: "" }
                 if (orchestrators.isNotEmpty()) item { SectionHeader("Orquestradores", orchestrators.size) }
                 orchestrators.forEach { o ->
-                    item(key = "orch:" + o.path) { RunRow(o, onClick = { openRun(o) }, connections = connText(o), onSetRole = setRole(o)) }
+                    item(key = "orch:" + o.path) { RunRow(o, onClick = { openRun(o) }, connections = connText(o), onSetRole = setRole(o), onHibernate = { hibernate(o) }, onReopen = { reopen(o) }) }
                     childrenOf(o).forEach { c ->
                         item(key = "child:" + o.path + ":" + c.path) {
                             Row(Modifier.padding(start = 20.dp)) {
                                 Box(Modifier.padding(top = 8.dp, end = 8.dp).width(2.dp).height(48.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                                Box(Modifier.weight(1f)) { RunRow(c, onClick = { openRun(c) }, connections = connText(c), onSetRole = setRole(c)) }
+                                Box(Modifier.weight(1f)) { RunRow(c, onClick = { openRun(c) }, connections = connText(c), onSetRole = setRole(c), onHibernate = { hibernate(c) }, onReopen = { reopen(c) }) }
                             }
                         }
                     }
                 }
                 if (others.isNotEmpty()) item { SectionHeader("Chats", others.size) }
-                items(others, key = { it.path }) { r -> RunRow(r, onClick = { openRun(r) }, connections = connText(r), onSetRole = setRole(r)) }
+                items(others, key = { it.path }) { r -> RunRow(r, onClick = { openRun(r) }, connections = connText(r), onSetRole = setRole(r), onHibernate = { hibernate(r) }, onReopen = { reopen(r) }) }
                 if (runs.isEmpty()) item { EmptyHint("Nenhum chat neste floor ainda. Toque em “Novo chat aqui”.") }
             }
         }
@@ -780,6 +837,13 @@ private fun ErrorBanner(text: String) {
     )
 }
 
+@Composable
+private fun NumField(label: String, value: String, set: (String) -> Unit) {
+    OutlinedTextField(value, { v -> set(v.filter(Char::isDigit).take(4)) }, label = { Text(label) }, singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth())
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun RunRow(
@@ -788,6 +852,8 @@ private fun RunRow(
     connections: String? = null,
     onSetRole: ((String) -> Unit)? = null,
     subtitle: String? = null,
+    onHibernate: (() -> Unit)? = null,
+    onReopen: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val color = statusColor(r.status, r.live)
@@ -804,7 +870,8 @@ private fun RunRow(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     CountBadge(statusLabel(r.status, r.live), color)
                     if (orchestrator) CountBadge("orquestrador", Color(0xFF8B5CF6))
-                    if (r.sessionId == null) CountBadge("fechado", MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (r.hibernated) CountBadge("hibernado", Color(0xFF64748B))
+                    else if (r.sessionId == null) CountBadge("fechado", MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val meta = listOfNotNull(subtitle, r.agent).joinToString(" · ")
                 if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -814,6 +881,8 @@ private fun RunRow(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Mais opções") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(if (r.sessionId == null) "Reabrir chat" else "Abrir chat") }, onClick = { menu = false; onClick() })
+                    if (!r.hibernated && onHibernate != null) DropdownMenuItem(text = { Text("Hibernar agora") }, onClick = { menu = false; onHibernate() })
+                    if (onReopen != null) DropdownMenuItem(text = { Text("Reabrir") }, onClick = { menu = false; onReopen() })
                     if (orchestrator) {
                         DropdownMenuItem(text = { Text("Tornar executor") }, onClick = { menu = false; onSetRole("worker") })
                     } else {
