@@ -83,6 +83,8 @@ function libraryInput(body) {
   return { value };
 }
 
+const LIVENESS = ["working", "idle", "waiting", "stalled", "no-session", "not-started"];
+
 module.exports = class IdroidBridge extends Plugin {
   async onload() {
     this.version = 0;
@@ -154,6 +156,11 @@ module.exports = class IdroidBridge extends Plugin {
       sessionId: r.live ? r.sessionId : null, updated: r.updated || null, agent: r.agent || null,
       role: r.role || "worker", projectId: r.projectId || null, parent: r.parent || null,
       hibernated: !!r.hibernated, archived: !!r.archived,
+      // Contrato fixo com o app Android: estado real da sessão (orquestrador antigo sem os campos → null/[]/0).
+      liveness: LIVENESS.includes(r.liveness) ? r.liveness : (r.live ? (["running", "starting", "awaiting_permission"].includes(r.live) ? "working" : "idle") : r.status === "queued" ? "not-started" : "no-session"),
+      waitingFor: Array.isArray(r.waitingFor) ? r.waitingFor.map(String) : [],
+      pendingInbox: typeof r.pendingInbox === "number" ? r.pendingInbox : 0,
+      lastActivityAt: typeof r.lastActivityAt === "string" ? r.lastActivityAt : null,
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
@@ -162,6 +169,8 @@ module.exports = class IdroidBridge extends Plugin {
       return {
         name, paused: !!api.isFloorPaused?.(name), total: mine.length, projectId: api.floorProject?.(name) || null,
         running: count("running"), waiting: mine.filter((r) => r.status === "needs-input" || r.live === "awaiting_permission").length,
+        waitingChildren: mine.filter((r) => r.liveness === "waiting" || r.status === "waiting").length,
+        stalled: mine.filter((r) => r.liveness === "stalled").length,
         done: count("done"), failed: count("failed"),
       };
     });

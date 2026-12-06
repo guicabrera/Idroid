@@ -88,6 +88,10 @@ import com.idroid.app.data.ArchivedListResult
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Unarchive
 import com.idroid.app.data.OrchLibrary
+import com.idroid.app.data.OrchLiveness
+import com.idroid.app.data.OrchModel
+import com.idroid.app.data.OrchModels
+import com.idroid.app.data.ModelsResult
 import com.idroid.app.data.PairingConfig
 import com.idroid.app.data.PeerDevice
 import kotlinx.coroutines.delay
@@ -129,6 +133,10 @@ data class OrchRun(
     val parent: String? = null,
     val hibernated: Boolean = false,
     val archived: Boolean = false,
+    val liveness: String? = null,
+    val waitingFor: List<String> = emptyList(),
+    val pendingInbox: Int? = null,
+    val lastActivityAt: String? = null,
 )
 
 @Serializable
@@ -182,24 +190,15 @@ private fun String.orchJsonLine(): String =
     lines().lastOrNull { it.startsWith("{") }
         ?: throw IllegalStateException(trim().take(300).ifEmpty { "Sem resposta do Idroid Bridge no Obsidian" })
 
-private fun statusColor(status: String, live: String?): Color = when {
-    status == "needs-input" || live == "awaiting_permission" -> Color(0xFFF97316)
-    status == "running" || live == "running" -> Color(0xFF3B82F6)
-    status == "done" -> Color(0xFF22C55E)
-    status == "failed" -> Color(0xFFEF4444)
-    status == "blocked" -> Color(0xFFEAB308)
+private fun statusColor(r: OrchRun): Color = when (OrchLiveness.tone(r.status, r.live, r.liveness)) {
+    "attention" -> Color(0xFFF97316)
+    "busy" -> Color(0xFF3B82F6)
+    "waiting" -> Color(0xFF06B6D4)
+    "stalled" -> Color(0xFFEF4444)
+    "done" -> Color(0xFF22C55E)
+    "failed" -> Color(0xFFEF4444)
+    "blocked" -> Color(0xFFEAB308)
     else -> Color(0xFF9CA3AF)
-}
-
-private fun statusLabel(status: String, live: String?): String = when {
-    live == "awaiting_permission" -> "pede permissão"
-    status == "needs-input" -> "aguardando você"
-    status == "running" -> "rodando"
-    status == "done" -> "concluído"
-    status == "failed" -> "falhou"
-    status == "blocked" -> "bloqueado"
-    status == "queued" -> "na fila"
-    else -> status
 }
 
 private const val ALL_FLOORS = "__all__"
@@ -365,7 +364,7 @@ fun AgentsScreen(
                     onStatus(
                         when {
                             waiting > 0 -> TabStatus.ATTENTION
-                            s.runs.any { it.live == "running" } -> TabStatus.BUSY
+                            s.runs.any { it.live == "running" || it.liveness == "working" } -> TabStatus.BUSY
                             else -> TabStatus.NONE
                         },
                     )
@@ -392,6 +391,25 @@ fun AgentsScreen(
         var preview by remember { mutableStateOf<LibraryPreview?>(null) }
         var previewError by remember { mutableStateOf<String?>(null) }
         var libraryReload by remember { mutableIntStateOf(0) }
+        var models by remember { mutableStateOf<ModelsResult?>(null) }
+        var modelsError by remember { mutableStateOf<String?>(null) }
+        var modelsReload by remember { mutableIntStateOf(0) }
+        var model by remember { mutableStateOf<String?>(null) }
+        var modelMenu by remember { mutableStateOf(false) }
+        var teammates by remember { mutableStateOf<List<OrchTeammate>?>(null) }
+        var teammatesError by remember { mutableStateOf<String?>(null) }
+        var teammate by remember { mutableStateOf<String?>(null) }
+        var teammateMenu by remember { mutableStateOf(false) }
+        LaunchedEffect(modelsReload) {
+            models = null; modelsError = null
+            runCatching { OrchModels.parseModels(call("GET", "/orchestrator/models").bridgeJson()) }
+                .onSuccess { models = it }
+                .onFailure { modelsError = it.message ?: "Falha ao carregar os modelos" }
+            if (teammates == null) runCatching { json.decodeFromString<OrchConfig>(call("GET", "/orchestrator/config").orchJsonLine()).teammates }
+                .onSuccess { teammates = it; teammatesError = null }
+                .onFailure { teammatesError = it.message ?: "Falha ao carregar os teammates" }
+        }
+        val modelList = (models as? ModelsResult.Available)?.models.orEmpty()
         LaunchedEffect(targetProject, libraryReload) {
             library = null
             libraryError = null
@@ -443,6 +461,43 @@ fun AgentsScreen(
                     OutlinedTextField(title, { title = it }, label = { Text("Título (opcional)") }, singleLine = true)
                     OutlinedTextField(prompt, { prompt = it }, label = { Text("Primeira mensagem (opcional)") }, minLines = 3)
 
+                    when {
+                        modelsError != null -> {
+                            ErrorBanner("Modelos: $modelsError")
+                            TextButton(onClick = { modelsReload++ }) { Text("Tentar de novo") }
+                        }
+                        models == null -> Text("Carregando modelos…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        models is ModelsResult.Unavailable -> Text(
+                            "Lista de modelos indisponível: atualize o Copilot Orchestrator no Mac.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        else -> Box {
+                            OutlinedButton(onClick = { modelMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Modelo: " + OrchModels.modelLabel(model, modelList) + " ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
+                                DropdownMenuItem(text = { Text("Padrão") }, onClick = { model = null; modelMenu = false })
+                                (modelList + listOfNotNull(model?.takeIf { m -> modelList.none { it.id == m } }?.let { OrchModel(it, "$it (do role)", null) })).forEach { m ->
+                                    DropdownMenuItem(text = { Text(m.name, maxLines = 1) }, onClick = { model = m.id; modelMenu = false })
+                                }
+                            }
+                        }
+                    }
+                    when {
+                        teammatesError != null -> ErrorBanner("Teammates: $teammatesError")
+                        teammates == null -> Text("Carregando teammates…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else -> Box {
+                            val tms = teammates.orEmpty()
+                            OutlinedButton(onClick = { teammateMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Teammate: " + (teammate?.let { t -> tms.firstOrNull { it.slug == t }?.name ?: t } ?: "nenhum") + " ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            DropdownMenu(expanded = teammateMenu, onDismissRequest = { teammateMenu = false }) {
+                                DropdownMenuItem(text = { Text("Nenhum") }, onClick = { teammate = null; teammateMenu = false })
+                                tms.forEach { t -> DropdownMenuItem(text = { Text(t.name, maxLines = 1) }, onClick = { teammate = t.slug; teammateMenu = false }) }
+                            }
+                        }
+                    }
+
                     Text("BIBLIOTECA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     when {
                         libraryError != null -> {
@@ -460,16 +515,28 @@ fun AgentsScreen(
                                     Text("Role: " + (libraryRole ?: if (lib.roles.isEmpty()) "nenhum na biblioteca" else "nenhum") + " ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 DropdownMenu(expanded = libRoleMenu, onDismissRequest = { libRoleMenu = false }) {
-                                    DropdownMenuItem(text = { Text("Nenhum") }, onClick = { libraryRole = null; libRoleMenu = false })
+                                    DropdownMenuItem(text = { Text("Nenhum") }, onClick = { libraryRole = null; teammate = null; model = null; libRoleMenu = false })
                                     lib.roles.forEach { r ->
                                         DropdownMenuItem(
                                             text = { Text(r.name + " · v" + r.version + if (r.scope == "project") " · projeto" else "", maxLines = 1) },
-                                            onClick = { libraryRole = r.name; libRoleMenu = false },
+                                            onClick = {
+                                                libraryRole = r.name; libRoleMenu = false
+                                                val pre = OrchModels.prefill(r)
+                                                teammate = pre.teammate; model = pre.model
+                                            },
                                         )
                                     }
                                 }
                             }
                             roleItem?.let { LibraryItemInfo(it) }
+                            roleItem?.let { r ->
+                                val tools = OrchModels.tools(r)
+                                Text(
+                                    "Tools do role: " + (if (tools.isEmpty()) "todas (sem restrição)" else tools.joinToString(", ")) +
+                                        (if (r.canSpawn == true) " · pode abrir sub-chats" else if (r.canSpawn == false) " · não abre sub-chats" else ""),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             if (lib.instructions.isEmpty() && roleItem == null) {
                                 Text("Nenhuma instrução na biblioteca.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -516,6 +583,8 @@ fun AgentsScreen(
                         put("role", role)
                         if (targetProject != null) put("projectId", targetProject)
                         if (prompt.isNotBlank()) put("prompt", prompt.trim())
+                        model?.let { put("model", it) }
+                        teammate?.let { put("agent", it) }
                         if (lib != null) {
                             libraryRole?.let { put("libraryRole", it) }
                             if (extras.isNotEmpty()) putJsonArray("libraryInstructions") { extras.forEach { add(it) } }
@@ -955,7 +1024,7 @@ private fun RunRow(
     onArchive: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val color = statusColor(r.status, r.live)
+    val color = statusColor(r)
     val orchestrator = r.role == "orchestrator"
     ElevatedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -967,13 +1036,14 @@ private fun RunRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CountBadge(statusLabel(r.status, r.live), color)
+                    CountBadge(OrchLiveness.label(r.status, r.live, r.liveness, r.waitingFor), color)
+                    OrchLiveness.pendingLabel(r.pendingInbox)?.let { CountBadge(it, Color(0xFFF97316)) }
                     if (orchestrator) CountBadge("orquestrador", Color(0xFF8B5CF6))
                     if (r.archived) CountBadge("arquivado", Color(0xFF78716C))
                     if (r.hibernated) CountBadge("hibernado", Color(0xFF64748B))
                     else if (r.sessionId == null) CountBadge("fechado", MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val meta = listOfNotNull(subtitle, r.agent).joinToString(" · ")
+                val meta = listOfNotNull(subtitle, r.agent, OrchLiveness.waitingDetail(r.waitingFor)).joinToString(" · ")
                 if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 if (!connections.isNullOrBlank()) Text(connections, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

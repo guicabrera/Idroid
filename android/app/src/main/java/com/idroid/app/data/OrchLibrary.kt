@@ -19,6 +19,10 @@ data class LibraryItem(
     val description: String = "",
     val instructions: List<String> = emptyList(),
     val scope: String = "global",
+    val tools: kotlinx.serialization.json.JsonElement? = null,
+    val canSpawn: Boolean? = null,
+    val teammate: String? = null,
+    val model: String? = null,
 )
 
 sealed interface LibraryResult {
