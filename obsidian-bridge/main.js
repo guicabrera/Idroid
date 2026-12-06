@@ -490,6 +490,46 @@ module.exports = class IdroidBridge extends Plugin {
             return this.json(res, 409, { error: String(e.message || e) });
           }
         }
+        case "GET /orchestrator/checkpoints": {
+          if (!api.listCheckpoints) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = url.searchParams.get("run") || "";
+          if (!run) return this.json(res, 400, { error: "run é obrigatório." });
+          try {
+            const list = await api.listCheckpoints(run);
+            return this.json(res, 200, {
+              checkpoints: list
+                .slice()
+                .reverse()
+                .map((c) => ({ id: c.id, at: c.at, trigger: c.trigger, status: c.status, summary: c.summary, cost_usd: c.cost_usd, chat_id: c.chat_id || null })),
+            });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/resume": {
+          if (!api.resumeAt) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          const checkpoint = String(body.checkpoint || "");
+          if (!run || !checkpoint) return this.json(res, 400, { error: "run e checkpoint são obrigatórios." });
+          try {
+            const result = await api.resumeAt(run, checkpoint);
+            return this.json(res, 200, { ok: true, session: String(result.sessionId || ""), mode: result.mode });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/branch": {
+          if (!api.branch) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          const checkpoint = String(body.checkpoint || "");
+          if (!run || !checkpoint) return this.json(res, 400, { error: "run e checkpoint são obrigatórios." });
+          const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt : undefined;
+          try {
+            return this.json(res, 200, { ok: true, run: await api.branch(run, checkpoint, prompt) });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
         case "POST /orchestrator/archive": {
           const reload = "501: recarregue o Obsidian do Mac (Cmd+R)";
           const reason = body.reason ? String(body.reason) : undefined;
