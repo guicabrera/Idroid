@@ -71,10 +71,18 @@ class IdroidApplication : Application() {
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply { description = getString(R.string.notification_channel_incoming_description) },
         )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_AGENTS,
+                getString(R.string.notification_channel_agents_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply { description = getString(R.string.notification_channel_agents_description) },
+        )
     }
 
     companion object {
         const val CHANNEL_SYNC = "idroid_sync"
         const val CHANNEL_INCOMING = "idroid_incoming"
+        const val CHANNEL_AGENTS = "idroid_agents"
     }
 }

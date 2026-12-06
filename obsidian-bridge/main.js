@@ -137,7 +137,7 @@ module.exports = class IdroidBridge extends Plugin {
     const runs = api.listRuns().map((r) => ({
       path: r.path, title: r.title, status: r.status, floor: r.floor, live: r.live || null,
       sessionId: r.live ? r.sessionId : null, updated: r.updated || null, agent: r.agent || null,
-      role: r.role || "worker", projectId: r.projectId || null,
+      role: r.role || "worker", projectId: r.projectId || null, parent: r.parent || null,
     }));
     const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
@@ -26,7 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,7 +68,11 @@ data class OrchFloor(
     val waiting: Int = 0,
     val done: Int = 0,
     val failed: Int = 0,
+    val projectId: String? = null,
 )
+
+@Serializable
+data class OrchProject(val id: String, val name: String)
 
 @Serializable
 data class OrchRun(
@@ -82,6 +84,9 @@ data class OrchRun(
     val sessionId: String? = null,
     val updated: String? = null,
     val agent: String? = null,
+    val role: String? = null,
+    val projectId: String? = null,
+    val parent: String? = null,
 )
 
 @Serializable
@@ -101,6 +106,7 @@ data class OrchState(
     val floors: List<OrchFloor> = emptyList(),
     val runs: List<OrchRun> = emptyList(),
     val gates: List<OrchGate> = emptyList(),
+    val projects: List<OrchProject> = emptyList(),
 )
 
 private fun String.orchJsonLine(): String =
@@ -270,9 +276,14 @@ fun AgentsScreen(
         },
     ) { padding ->
         val s = state
-        val runs = s?.runs.orEmpty().filter { floor == ALL_FLOORS || it.floor == floor }
+        val allRuns = s?.runs.orEmpty()
+        val inFloor = floor != ALL_FLOORS
+        val runs = if (inFloor) allRuns.filter { it.floor == floor } else allRuns
         val inbox = runs.filter { it.status == "needs-input" || it.live == "awaiting_permission" }
-        val gates = s?.gates.orEmpty().filter { g -> floor == ALL_FLOORS || runs.any { it.path == g.to || it.path == g.from } }
+        val gates = s?.gates.orEmpty().filter { g -> !inFloor || runs.any { it.path == g.to || it.path == g.from } }
+        val projectName = { id: String? -> s?.projects?.firstOrNull { it.id == id }?.name }
+        val key = { path: String -> path.substringAfterLast('/').removeSuffix(".md") }
+        BackHandler(enabled = active && inFloor) { floor = ALL_FLOORS }
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(12.dp),
@@ -280,20 +291,21 @@ fun AgentsScreen(
         ) {
             error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) } }
             if (s == null && error == null) item { Text("Carregando…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (s != null) item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item { FilterChip(selected = floor == ALL_FLOORS, onClick = { floor = ALL_FLOORS }, label = { Text("Todos") }) }
-                    items(s.floors, key = { it.name }) { f ->
-                        FilterChip(
-                            selected = floor == f.name,
-                            onClick = { floor = f.name },
-                            label = { Text(buildString { append(f.name); if (f.waiting > 0) append(" · ${f.waiting}⚠"); if (f.paused) append(" ⏸") }) },
+            if (inFloor) item {
+                val f = s?.floors?.firstOrNull { it.name == floor }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { floor = ALL_FLOORS }) { Text("‹ Floors") }
+                    Column(Modifier.weight(1f)) {
+                        Text(floor, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            listOfNotNull(projectName(f?.projectId) ?: "Sem projeto", if (f?.paused == true) "pausado" else null).joinToString(" · "),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
             if (inbox.isNotEmpty() || gates.isNotEmpty()) item {
-                Text("Esperando você", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                Text("Esperando você", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
             }
             items(gates, key = { "gate:" + it.id }) { g ->
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0x22A855F7))) {
@@ -312,12 +324,63 @@ fun AgentsScreen(
                 }
             }
             items(inbox, key = { "inbox:" + it.path }) { r -> RunRow(r, highlight = true, onClick = { openRun(r) }) }
-            if (runs.isNotEmpty()) item {
-                Text("Chats", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+
+            if (!inFloor && s != null) {
+                item { Text("Floors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
+                items(s.floors, key = { "floor:" + it.name }) { f ->
+                    val mine = allRuns.filter { it.floor == f.name }
+                    Card(Modifier.fillMaxWidth().clickable { floor = f.name }) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(f.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                if (f.paused) Text("⏸", fontSize = 14.sp)
+                                Text("  ›", color = MaterialTheme.colorScheme.primary)
+                            }
+                            Text(projectName(f.projectId) ?: "Sem projeto", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                listOfNotNull(
+                                    "${f.total} chat" + if (f.total == 1) "" else "s",
+                                    mine.count { it.role == "orchestrator" }.takeIf { it > 0 }?.let { "🧭 $it orquestrador" + if (it == 1) "" else "es" },
+                                    f.running.takeIf { it > 0 }?.let { "🔵 $it rodando" },
+                                    f.waiting.takeIf { it > 0 }?.let { "🟠 $it esperando" },
+                                    f.done.takeIf { it > 0 }?.let { "🟢 $it concluído" + if (it == 1) "" else "s" },
+                                ).joinToString(" · "),
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+                if (s.floors.isEmpty()) item {
+                    Text("Nenhum floor ainda. Toque em + para criar um chat num floor.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            items(runs.sortedByDescending { it.updated ?: "" }, key = { it.path }) { r -> RunRow(r, highlight = false, onClick = { openRun(r) }) }
-            if (s != null && runs.isEmpty()) item {
-                Text("Nenhum chat neste floor. Toque em + para criar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (inFloor) {
+                val orchestrators = runs.filter { it.role == "orchestrator" }
+                val childrenOf = { r: OrchRun -> runs.filter { it.parent == key(r.path) } }
+                val nested = orchestrators.flatMap(childrenOf).map { it.path }.toSet()
+                val others = runs.filter { it.role != "orchestrator" && it.path !in nested }.sortedByDescending { it.updated ?: "" }
+                if (orchestrators.isNotEmpty()) item {
+                    Text("Orquestradores", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                }
+                orchestrators.forEach { o ->
+                    item(key = "orch:" + o.path) { RunRow(o, highlight = false, onClick = { openRun(o) }) }
+                    childrenOf(o).forEach { c ->
+                        item(key = "child:" + c.path) {
+                            Row {
+                                Text("↳", Modifier.padding(start = 12.dp, end = 6.dp, top = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(Modifier.weight(1f)) { RunRow(c, highlight = false, onClick = { openRun(c) }) }
+                            }
+                        }
+                    }
+                }
+                if (others.isNotEmpty()) item {
+                    Text("Chats", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                }
+                items(others, key = { it.path }) { r -> RunRow(r, highlight = false, onClick = { openRun(r) }) }
+                if (runs.isEmpty()) item {
+                    Text("Nenhum chat neste floor. Toque em + para criar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -333,7 +396,7 @@ private fun RunRow(r: OrchRun, highlight: Boolean, onClick: () -> Unit) {
             Spacer(Modifier.size(10.dp).background(statusColor(r.status, r.live), CircleShape))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(r.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                Text((if (r.role == "orchestrator") "🧭 " else "") + r.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
                 Text(
                     listOfNotNull(statusLabel(r.status, r.live), r.floor, r.agent?.let { "🤖 $it" }, if (r.sessionId == null) "chat fechado" else null)
                         .joinToString(" · "),

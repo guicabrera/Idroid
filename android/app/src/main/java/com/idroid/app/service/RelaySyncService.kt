@@ -54,6 +54,7 @@ class RelaySyncService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true }
+    private var agentWatch: kotlinx.coroutines.Job? = null
     private var webSocket: WebSocket? = null
     private var watchdog: Job? = null
 
@@ -84,6 +85,7 @@ class RelaySyncService : Service() {
         // socket that never opened (or died without a callback) gets replaced.
         if (webSocket == null || !app.relayConnected.value) connect()
         startWatchdog()
+        if (agentWatch?.isActive != true) agentWatch = serviceScope.launch { AgentWatcher(this@RelaySyncService).run() }
         return START_STICKY
     }
 
