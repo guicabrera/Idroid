@@ -57,6 +57,7 @@ object OrchArchive {
         val error = (obj["error"] as? JsonPrimitive)?.content?.trim().orEmpty()
         val status = (obj["status"] as? JsonPrimitive)?.content
         if (status == "501" || looksOutdated(error)) return ArchiveResult.Outdated
+        if ("já está arquivado" in error || "already archived" in error) return ArchiveResult.Ok
         return ArchiveResult.Refused(error.ifEmpty { fallback })
     }
 

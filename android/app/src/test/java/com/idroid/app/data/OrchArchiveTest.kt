@@ -8,6 +8,9 @@ import org.junit.Test
 class OrchArchiveTest {
     @Test fun okAnswer() = assertEquals(ArchiveResult.Ok, OrchArchive.parse("noise\n{\"ok\":true}\n"))
 
+    @Test fun alreadyArchivedIsOk() =
+        assertEquals(ArchiveResult.Ok, OrchArchive.parse("{\"error\":\"Não dá para arquivar: o run já está arquivado.\"}"))
+
     @Test fun conflict() =
         assertEquals(ArchiveResult.Refused("chat rodando"), OrchArchive.parse("{\"error\":\"chat rodando\"}"))
 
