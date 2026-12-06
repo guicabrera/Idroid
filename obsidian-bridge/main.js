@@ -159,6 +159,19 @@ module.exports = class IdroidBridge extends Plugin {
     return { version: this.version, floors, runs, gates, projects };
   }
 
+  // Ligações desenhadas no canvas do Pen (quem fala com quem), uma aresta por sentido.
+  async orchestratorLinks(runs) {
+    const pen = this.app.plugins.plugins["pen-notes"];
+    if (!pen || typeof pen.agentLinksFor !== "function") return [];
+    const edges = [];
+    for (const r of runs) {
+      let links = [];
+      try { links = await pen.agentLinksFor(r.path); } catch (_) { links = []; }
+      for (const l of links) if (l.outgoing) edges.push({ from: r.path, to: l.peer, filter: l.filter, gate: !!l.gate });
+    }
+    return edges;
+  }
+
   copilot() {
     const plugin = this.copilotPlugin();
     const manager = plugin && plugin.agentSessionManager;
@@ -336,7 +349,9 @@ module.exports = class IdroidBridge extends Plugin {
               this.waiters.add(done);
             });
           }
-          return this.json(res, 200, this.orchestratorState());
+          const state = this.orchestratorState();
+          state.links = await this.orchestratorLinks(state.runs);
+          return this.json(res, 200, state);
         }
         case "POST /orchestrator/gate": {
           const ok = body.approve ? await api.approveGate(String(body.id)) : await api.rejectGate(String(body.id));
@@ -344,6 +359,9 @@ module.exports = class IdroidBridge extends Plugin {
         }
         case "POST /orchestrator/reopen":
           return this.json(res, 200, { session: await api.reopen(String(body.run)) });
+        case "POST /orchestrator/move-floor":
+          await api.moveFloorToProject(String(body.floor), body.projectId ? String(body.projectId) : null);
+          return this.json(res, 200, {});
         case "POST /orchestrator/pause":
           await api.setFloorPaused(String(body.floor), !!body.paused);
           return this.json(res, 200, {});
