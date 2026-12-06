@@ -25,14 +25,15 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -400,7 +401,7 @@ fun TerminalScreen(
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    IconButton(onClick = { onOpenCopilot?.invoke() ?: run { copilotOpen = true } }) { Icon(Icons.Filled.SmartToy, "Obsidian Copilot") }
+                    IconButton(onClick = { onOpenCopilot?.invoke() ?: run { copilotOpen = true } }) { Icon(Icons.AutoMirrored.Outlined.Chat, "Obsidian Copilot") }
                     IconButton(onClick = { catalog?.let { c -> onOpenSsh?.invoke(c) ?: run { sshOpen = true } } }, enabled = catalog != null) { Icon(Icons.Filled.Computer, "SSH terminal (interactive)") }
                     IconButton(onClick = { scope.launch { loadCatalog() } }) { Icon(Icons.Filled.Refresh, "Reload commands") }
                     IconButton(onClick = { showAiSettings = true }) { Icon(Icons.Filled.Settings, "AI settings") }
@@ -484,7 +485,7 @@ fun TerminalScreen(
                     onClick = { mode = InputMode.entries[(mode.ordinal + 1) % InputMode.entries.size] },
                     label = { Text(when (mode) { InputMode.SHELL -> "$"; InputMode.AI -> "AI"; InputMode.CLAUDE -> "Claude" }) },
                     leadingIcon = {
-                        Icon(when (mode) { InputMode.SHELL -> Icons.Filled.Terminal; InputMode.AI -> Icons.Filled.AutoAwesome; InputMode.CLAUDE -> Icons.Filled.SmartToy },
+                        Icon(when (mode) { InputMode.SHELL -> Icons.Filled.Terminal; InputMode.AI -> Icons.Outlined.Lightbulb; InputMode.CLAUDE -> Icons.Outlined.DataObject },
                             null, Modifier.size(18.dp))
                     },
                 )

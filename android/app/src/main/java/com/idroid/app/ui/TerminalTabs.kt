@@ -13,8 +13,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
@@ -34,6 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
@@ -246,8 +246,8 @@ fun TerminalTabs(
                                         when (tab) {
                                             is TermTab.Ssh -> Icons.Filled.Computer
                                             is TermTab.VsCode -> Icons.Filled.Code
-                                            is TermTab.Copilot -> Icons.Filled.SmartToy
-                                            is TermTab.Agents -> Icons.Filled.Hub
+                                            is TermTab.Copilot -> Icons.AutoMirrored.Outlined.Chat
+                                            is TermTab.Agents -> Icons.Outlined.AccountTree
                                             else -> Icons.Filled.Terminal
                                         },
                                         null, Modifier.size(16.dp),
@@ -273,12 +273,12 @@ fun TerminalTabs(
                         )
                         DropdownMenuItem(
                             text = { Text("Copilot") },
-                            leadingIcon = { Icon(Icons.Filled.SmartToy, null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
                             onClick = { addMenu = false; addCopilot() },
                         )
                         DropdownMenuItem(
                             text = { Text("Agentes (floors)") },
-                            leadingIcon = { Icon(Icons.Filled.Hub, null) },
+                            leadingIcon = { Icon(Icons.Outlined.AccountTree, null) },
                             onClick = { addMenu = false; addAgents() },
                         )
                         DropdownMenuItem(

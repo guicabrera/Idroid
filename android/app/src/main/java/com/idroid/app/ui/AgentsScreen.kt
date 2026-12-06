@@ -17,6 +17,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -27,9 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -294,11 +295,11 @@ fun AgentsScreen(
                     }
                     Box {
                         OutlinedButton(onClick = { roleMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (role == "orchestrator") "Papel: 🧭 Orquestrador ▾" else "Papel: Executor ▾", maxLines = 1)
+                            Text(if (role == "orchestrator") "Papel: Orquestrador ▾" else "Papel: Executor ▾", maxLines = 1)
                         }
                         DropdownMenu(expanded = roleMenu, onDismissRequest = { roleMenu = false }) {
                             DropdownMenuItem(text = { Text("Executor — faz o trabalho") }, onClick = { role = "worker"; roleMenu = false })
-                            DropdownMenuItem(text = { Text("🧭 Orquestrador — pode abrir outros chats") }, onClick = { role = "orchestrator"; roleMenu = false })
+                            DropdownMenuItem(text = { Text("Orquestrador — pode abrir outros chats") }, onClick = { role = "orchestrator"; roleMenu = false })
                         }
                     }
                     OutlinedTextField(title, { title = it }, label = { Text("Título (opcional)") }, singleLine = true)
@@ -557,7 +558,7 @@ fun AgentsScreen(
                             Box(
                                 Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Filled.Hub, null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
+                            ) { Icon(Icons.Outlined.Layers, null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -585,7 +586,7 @@ fun AgentsScreen(
                 val linked = { a: String, b: String -> links.any { (it.from == a && it.to == b) || (it.from == b && it.to == a) } }
                 val titleOf = { path: String -> runs.firstOrNull { it.path == path }?.title ?: key(path) }
                 val connText = { r: OrchRun ->
-                    val out = links.filter { it.from == r.path }.map { "→ ${titleOf(it.to)}" + if (it.gate) " 🔒" else "" }
+                    val out = links.filter { it.from == r.path }.map { "→ ${titleOf(it.to)}" + if (it.gate) " (gate)" else "" }
                     val inc = links.filter { it.to == r.path }.map { "← ${titleOf(it.from)}" }
                     (out + inc).joinToString("   ").ifBlank { null }
                 }
@@ -674,7 +675,7 @@ private fun RunRow(
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
-            ) { Icon(if (orchestrator) Icons.Filled.Hub else Icons.Filled.SmartToy, null, tint = color, modifier = Modifier.size(22.dp)) }
+            ) { Icon(if (orchestrator) Icons.Outlined.AccountTree else Icons.AutoMirrored.Outlined.Chat, null, tint = color, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
