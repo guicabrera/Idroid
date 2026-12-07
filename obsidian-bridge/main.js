@@ -213,7 +213,10 @@ module.exports = class IdroidBridge extends Plugin {
     }));
     let projects = [];
     try { projects = this.projects(this.copilot()); } catch (_) { projects = []; }
-    return { version: this.version, floors, runs, gates, projects };
+    // Quadro de atividade e travas de recursos (orquestrador novo); plugin antigo → [].
+    const locks = (api.locks?.() || []).map((l) => ({ resource: l.resource, owner: l.owner, ownerTitle: l.ownerTitle, reason: l.reason, since: l.since, expires: l.expires, auto: !!l.auto }));
+    const activity = (api.activity?.() || []).map((a) => ({ run: a.run, title: a.title, doing: a.doing, at: a.at }));
+    return { version: this.version, floors, runs, gates, projects, locks, activity };
   }
 
   // Ligações desenhadas no canvas do Pen (quem fala com quem), uma aresta por sentido.
@@ -421,6 +424,28 @@ module.exports = class IdroidBridge extends Plugin {
           } catch (e) {
             return this.json(res, 409, { ok: false, error: String(e.message || e) });
           }
+        }
+        case "GET /orchestrator/digest": {
+          if (typeof api.digest !== "function") return this.json(res, 501, { error: "Atualize o Copilot Orchestrator (sem digest)." });
+          const since = url.searchParams.get("since");
+          return this.json(res, 200, { entries: await api.digest(String(url.searchParams.get("floor") || ""), since || null) });
+        }
+        case "POST /orchestrator/routine": {
+          if (typeof api.setRoutine !== "function") return this.json(res, 501, { error: "Atualize o Copilot Orchestrator (sem rotina)." });
+          const every = body.every ? String(body.every) : "";
+          const routine = every ? { every, message: String(body.message || "") } : null;
+          try { await api.setRoutine(String(body.run), routine); return this.json(res, 200, { ok: true }); }
+          catch (e) { return this.json(res, 409, { ok: false, error: String(e.message || e) }); }
+        }
+        case "GET /orchestrator/floor-repo": {
+          if (typeof api.floorRepo !== "function") return this.json(res, 501, { error: "Atualize o Copilot Orchestrator (sem repo do floor)." });
+          return this.json(res, 200, { repo: api.floorRepo(String(url.searchParams.get("floor") || "")) });
+        }
+        case "POST /orchestrator/floor-repo": {
+          if (typeof api.setFloorRepo !== "function") return this.json(res, 501, { error: "Atualize o Copilot Orchestrator (sem repo do floor)." });
+          const repo = body.path ? { path: String(body.path), worktree: !!body.worktree } : null;
+          try { await api.setFloorRepo(String(body.floor), repo); return this.json(res, 200, { ok: true }); }
+          catch (e) { return this.json(res, 409, { ok: false, error: String(e.message || e) }); }
         }
         case "POST /orchestrator/gate": {
           const ok = body.approve ? await api.approveGate(String(body.id)) : await api.rejectGate(String(body.id));

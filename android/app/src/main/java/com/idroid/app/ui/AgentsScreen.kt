@@ -206,6 +206,19 @@ data class OrchConfig(
 )
 
 @Serializable
+data class OrchLock(
+    val resource: String,
+    val owner: String = "",
+    val ownerTitle: String = "",
+    val reason: String = "",
+    val expires: Long = 0,
+    val auto: Boolean = false,
+)
+
+@Serializable
+data class OrchActivity(val run: String, val title: String = "", val doing: String = "", val at: Long = 0)
+
+@Serializable
 data class OrchState(
     val version: Int = 0,
     val floors: List<OrchFloor> = emptyList(),
@@ -213,6 +226,8 @@ data class OrchState(
     val gates: List<OrchGate> = emptyList(),
     val projects: List<OrchProject> = emptyList(),
     val links: List<OrchLink> = emptyList(),
+    val locks: List<OrchLock> = emptyList(),
+    val activity: List<OrchActivity> = emptyList(),
 )
 
 private fun String.orchJsonLine(): String =
@@ -917,6 +932,17 @@ fun AgentsScreen(
                 }
             }
 
+            val nowItems = s?.activity.orEmpty().filter { a -> !inFloor || runs.any { it.path == a.run } }
+            val lockItems = s?.locks.orEmpty().filter { l -> !inFloor || runs.any { it.path == l.owner } }
+            if (nowItems.isNotEmpty() || lockItems.isNotEmpty()) {
+                item { SectionHeader("Agora", nowItems.size + lockItems.size) }
+                items(nowItems, key = { "act:" + it.run }) { a ->
+                    Text("${a.title}: ${a.doing}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                items(lockItems, key = { "lock:" + it.resource }) { l ->
+                    Text("🔒 ${l.resource} — ${l.ownerTitle}" + if (l.reason.isNotBlank()) " (${l.reason})" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (inbox.isNotEmpty() || gates.isNotEmpty()) item { SectionHeader("Esperando você", inbox.size + gates.size) }
             items(gates, key = { "gate:" + it.id }) { g ->
                 ElevatedCard(Modifier.fillMaxWidth()) {
