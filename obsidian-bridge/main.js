@@ -191,7 +191,10 @@ module.exports = class IdroidBridge extends Plugin {
       // ADR-0013 do orquestrador: pergunta tipada pendente (orchestrator_ask); plugin antigo → null.
       ask: askWire(r.ask),
     }));
-    const floorNames = [...new Set(runs.map((r) => r.floor))].sort((a, b) => a.localeCompare(b));
+    const penFloors = this.app.vault.getFiles()
+      .filter((f) => f.extension === "pen" && f.parent?.path === "Agents/Floors")
+      .map((f) => f.basename);
+    const floorNames = [...new Set([...runs.map((r) => r.floor), ...penFloors].filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const floors = floorNames.map((name) => {
       const mine = runs.filter((r) => r.floor === name);
       const count = (st) => mine.filter((r) => r.status === st).length;
