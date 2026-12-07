@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -281,6 +283,7 @@ fun AgentsScreen(
     var reload by remember { mutableIntStateOf(0) }
     var archiveAsk by remember { mutableStateOf<ArchiveAsk?>(null) }
     var showArchived by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf<AgentsPanel?>(null) }
     var archivedList by remember { mutableStateOf<ArchivedListResult?>(null) }
     var archivedReload by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -841,6 +844,13 @@ fun AgentsScreen(
                     }
                 },
                 actions = {
+                    if (!showArchived && panel == null) {
+                        IconButton(onClick = { panel = AgentsPanel.Routines }) { Icon(Icons.Filled.Refresh, "Rotinas") }
+                        if (floor != ALL_FLOORS) {
+                            IconButton(onClick = { panel = AgentsPanel.Digest }) { Icon(Icons.AutoMirrored.Filled.List, "Digest") }
+                            IconButton(onClick = { panel = AgentsPanel.Repo }) { Icon(Icons.Filled.Folder, "Repo do floor") }
+                        }
+                    }
                     if (!showArchived) IconButton(onClick = { showArchived = true }) { Icon(Icons.Outlined.Archive, "Arquivados") }
                     IconButton(onClick = { configOpen = true }) { Icon(Icons.Filled.Settings, "Configurar") }
                     val f = state?.floors?.firstOrNull { it.name == floor }
@@ -854,13 +864,25 @@ fun AgentsScreen(
             )
         },
         floatingActionButton = {
-            if (!showArchived) ExtendedFloatingActionButton(
+            if (!showArchived && panel == null) ExtendedFloatingActionButton(
                 onClick = { if (busy == null) creating = true },
                 icon = { Icon(Icons.Filled.Add, null) },
                 text = { Text(if (floor == ALL_FLOORS) "Novo chat" else "Novo chat aqui") },
             )
         },
     ) { padding ->
+        panel?.let { p ->
+            BackHandler(enabled = active) { panel = null }
+            AgentsPanelHost(
+                panel = p,
+                floor = if (floor == ALL_FLOORS) "" else floor,
+                runs = state?.runs.orEmpty().filter { floor == ALL_FLOORS || it.floor == floor },
+                call = { m, path, body -> call(m, path, body) },
+                onBack = { panel = null },
+                modifier = Modifier.padding(padding),
+            )
+            return@Scaffold
+        }
         if (showArchived) {
             BackHandler(enabled = active) { showArchived = false }
             ArchivedPane(
