@@ -991,7 +991,7 @@ fun AgentsScreen(
                         else -> it.projectId == projectFilter
                     }
                 }
-                items(shownFloors, key = { "floor:" + it.name }) { f ->
+                val floorCard: @Composable (OrchFloor) -> Unit = { f ->
                     val mine = allRuns.filter { it.floor == f.name }
                     val orch = mine.count { it.role == "orchestrator" }
                     ElevatedCard(onClick = { floor = f.name }, modifier = Modifier.fillMaxWidth()) {
@@ -1018,6 +1018,21 @@ fun AgentsScreen(
                         }
                     }
                 }
+                if (projectFilter == ALL_PROJECTS && s.projects.isNotEmpty()) {
+                    val groups = shownFloors.groupBy { f -> f.projectId?.takeIf { id -> s.projects.any { it.id == id } } }
+                    val ordered = s.projects.mapNotNull { p -> groups[p.id]?.let { p.name to it } } +
+                        listOfNotNull(groups[null]?.let { "Sem projeto" to it })
+                    ordered.forEach { (name, fs) ->
+                        item(key = "proj:$name") {
+                            Text(
+                                "$name · ${fs.size}",
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        items(fs, key = { "floor:" + it.name }) { f -> floorCard(f) }
+                    }
+                } else items(shownFloors, key = { "floor:" + it.name }) { f -> floorCard(f) }
                 if (shownFloors.isEmpty()) item { EmptyHint("Nenhum floor aqui. Toque em “Novo chat” para criar um chat num floor.") }
             }
 
