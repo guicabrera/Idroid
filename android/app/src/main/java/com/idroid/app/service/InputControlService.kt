@@ -79,6 +79,7 @@ class InputControlService : AccessibilityService() {
 
     override fun onDestroy() {
         dimScreen(false)
+        showStopButton(false)
         instance = null
         socket?.close(1000, null)
         holdWifi(false)
@@ -205,6 +206,8 @@ class InputControlService : AccessibilityService() {
             if (webSocket === socket) {
                 socket = null
                 dimScreen(false)
+                showStopButton(false)
+                live = false
                 holdWifi(false)
                 stopUdp()
                 MirrorService.stop(this@InputControlService)
@@ -235,8 +238,9 @@ class InputControlService : AccessibilityService() {
             "mirror" -> if (msg.str("on") == "true") startMirror() else MirrorService.stop(this)
             "leave" -> leave()
             "move" -> move(msg.num("dx"), msg.num("dy"))
-            "down" -> { pressed = true; downAt = SystemClock.uptimeMillis(); downX = x; downY = y }
-            "up" -> release()
+            "down" -> { pressed = true; downAt = SystemClock.uptimeMillis(); downX = x; downY = y; if (mirrorInput) liveDown() }
+            "up" -> if (live) liveUp() else release()
+            "longpress" -> longPress()
             "rclick" -> performGlobalAction(GLOBAL_ACTION_BACK)
             "scroll" -> {
                 scrollX += msg.num("dx"); scrollY += msg.num("dy")
@@ -316,6 +320,67 @@ class InputControlService : AccessibilityService() {
     }
 
     // --- Gestures ---------------------------------------------------------------
+
+    // Live touch (mirror window): the finger goes down on the phone when the
+    // mouse button does, follows the drag, and lifts on release. Long-press
+    // menus, "hold to peek" previews and drag-to-reorder then behave like a
+    // real finger, instead of being replayed after the button is released.
+    // Built from continued strokes (API 26+), one short segment per frame.
+
+    private var live = false
+    private var liveStroke: GestureDescription.StrokeDescription? = null
+    private var liveX = 0f
+    private var liveY = 0f
+    private var liveEnding = false
+    private var liveBusy = false
+
+    private fun liveDown() {
+        live = true
+        liveEnding = false
+        liveX = x; liveY = y
+        val stroke = GestureDescription.StrokeDescription(Path().apply { moveTo(x, y); lineTo(x, y) }, 0, LIVE_SEG_MS, true)
+        liveDispatch(stroke)
+    }
+
+    private fun liveUp() {
+        pressed = false
+        liveEnding = true
+        if (!liveBusy) liveNext()
+    }
+
+    private fun liveNext() {
+        val prev = liveStroke ?: run { live = false; return }
+        if (!live) return
+        val tx = x; val ty = y
+        val path = Path().apply { moveTo(liveX, liveY); lineTo(tx, ty) }
+        liveX = tx; liveY = ty
+        val more = !liveEnding
+        val next = runCatching { prev.continueStroke(path, 0, LIVE_SEG_MS, more) }.getOrNull()
+            ?: run { live = false; liveStroke = null; return }
+        liveDispatch(next)
+        if (!more) live = false
+    }
+
+    private fun liveDispatch(stroke: GestureDescription.StrokeDescription) {
+        liveStroke = stroke
+        liveBusy = true
+        val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                liveBusy = false
+                if (live) liveNext() else liveStroke = null
+            }
+            override fun onCancelled(g: GestureDescription?) {
+                // The system broke the chain (real finger on the screen, etc.).
+                liveBusy = false; live = false; liveStroke = null
+            }
+        }, main)
+        if (!ok) { liveBusy = false; live = false; liveStroke = null }
+    }
+
+    /** ⌥-click / explicit long press at the pointer, for apps that need a steady hold. */
+    private fun longPress() {
+        gesture(Path().apply { moveTo(x, y); lineTo(x, y) }, LONG_PRESS_HOLD_MS)
+    }
 
     private fun release() {
         if (!pressed) return
@@ -524,6 +589,69 @@ class InputControlService : AccessibilityService() {
         pointer = null
     }
 
+    // --- "Encerrar" button on the phone ----------------------------------------
+    //
+    // Shown for as long as the capture runs, whatever the Mac does: the way
+    // out must not depend on the link. FLAG_SECURE keeps it out of the
+    // mirrored image (it shows as a small black patch on the Mac); the dim
+    // is lifted the moment it is touched, then a second tap ends the mirror.
+
+    private var stopButton: android.widget.TextView? = null
+
+    private fun showStopButton(on: Boolean) {
+        if (!on) {
+            stopButton?.let { v -> runCatching { windowManager.removeViewImmediate(v) } }
+            stopButton = null
+            return
+        }
+        if (stopButton != null) return
+        val d = resources.displayMetrics.density
+        val view = android.widget.TextView(this).apply {
+            text = "■  Encerrar espelhamento"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 24 * d
+                setColor(Color.argb(235, 200, 30, 30))
+                setStroke((2 * d).toInt(), Color.WHITE)
+            }
+            contentDescription = "Encerrar espelhamento da tela"
+            setOnClickListener { endMirrorFromPhone() }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_SECURE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (96 * d).toInt()
+        }
+        if (runCatching { windowManager.addView(view, params) }.isSuccess) stopButton = view
+    }
+
+    /** Ends everything locally, even with the Mac gone or frozen. */
+    private fun endMirrorFromPhone() {
+        dimScreen(false)
+        showStopButton(false)
+        mirrorInput = false
+        live = false
+        MirrorService.stop(this)
+        send { put("t", "mirror_stopped") }
+    }
+
+    // Keeps the button honest: gone as soon as the capture is.
+    private val buttonWatchdog = object : Runnable {
+        override fun run() {
+            if (stopButton == null) return
+            if (!MirrorService.active) { showStopButton(false); return }
+            main.postDelayed(this, 2000)
+        }
+    }
+
     private var dimmer: android.view.View? = null
     private var screenOffReceiver: android.content.BroadcastReceiver? = null
 
@@ -582,6 +710,8 @@ class InputControlService : AccessibilityService() {
         private const val SCROLL_IDLE_MS = 60L
         private const val TAP_SLOP = 12f
         private const val LONG_PRESS_MS = 450L
+        private const val LONG_PRESS_HOLD_MS = 800L
+        private const val LIVE_SEG_MS = 30L
         private const val POINTER_PX = 34
 
         @Volatile private var instance: InputControlService? = null
@@ -599,6 +729,9 @@ class InputControlService : AccessibilityService() {
             val service = instance ?: return
             service.main.post {
                 service.dimScreen(true)
+                service.showStopButton(true)
+                service.main.removeCallbacks(service.buttonWatchdog)
+                service.main.postDelayed(service.buttonWatchdog, 2000)
                 service.send {
                     put("t", "mirror_ready"); put("port", port); put("key", key)
                     put("w", width); put("h", height)
@@ -614,7 +747,7 @@ class InputControlService : AccessibilityService() {
 
         fun mirrorStopped() {
             val service = instance ?: return
-            service.main.post { service.dimScreen(false); service.mirrorInput = false; service.send { put("t", "mirror_stopped") } }
+            service.main.post { service.dimScreen(false); service.showStopButton(false); service.live = false; service.mirrorInput = false; service.send { put("t", "mirror_stopped") } }
         }
 
         fun isEnabled(context: android.content.Context): Boolean {

@@ -289,6 +289,11 @@ final class MirrorView: NSView {
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
         ])
+        toolTip = """
+            Clique: toque • Segurar: dedo pressionado (solte para tirar) • Arrastar: deslizar
+            ⌥-clique: toque longo • Botão direito / Esc / ⌘[: voltar • Botão do meio / ⌘H: início
+            ⌘T: recentes • ⌘N: notificações • ⌘V: colar • ⌘A: selecionar tudo • ⌘W: fechar
+            """
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 0
     }
@@ -319,7 +324,14 @@ final class MirrorView: NSView {
     }
 
     var isPressed = false
-    override func mouseDown(with event: NSEvent) { isPressed = true; sendPos(event); send?(["t": "down"]) }
+    override func mouseDown(with event: NSEvent) {
+        sendPos(event)
+        // ⌥-click: a steady long press at the pointer (menus, select text).
+        if event.modifierFlags.contains(.option) { send?(["t": "longpress"]); return }
+        // Phones on 0.30+ put the finger down now and keep it there while the
+        // button is held: hold to see a preview, drag to reorder, release to lift.
+        isPressed = true; send?(["t": "down"])
+    }
     override func mouseDragged(with event: NSEvent) { if isPressed { sendPos(event) } }
     override func mouseUp(with event: NSEvent) {
         guard isPressed else { return }
@@ -327,6 +339,8 @@ final class MirrorView: NSView {
         sendPos(event); send?(["t": "up"])
     }
     override func rightMouseDown(with event: NSEvent) { send?(["t": "rclick"]) }
+    // Middle button / third button: Home.
+    override func otherMouseDown(with event: NSEvent) { send?(["t": "key", "k": "home"]) }
 
     override func scrollWheel(with event: NSEvent) {
         // Only scrolls the user is doing now: no inertia tail, no resting-finger noise.
@@ -344,7 +358,10 @@ final class MirrorView: NSView {
             switch event.keyCode {
             case 0: send?(["t": "key", "k": "selectAll"])
             case 9: if let s = NSPasteboard.general.string(forType: .string) { send?(["t": "text", "s": s]) }
-            case 4: send?(["t": "key", "k": "home"])
+            case 4: send?(["t": "key", "k": "home"])            // ⌘H
+            case 33, 123: send?(["t": "key", "k": "esc"])        // ⌘[ / ⌘← : voltar
+            case 45: send?(["t": "key", "k": "notifications"])  // ⌘N
+            case 17: send?(["t": "key", "k": "recents"])        // ⌘T: apps recentes
             case 13: window?.performClose(nil) // ⌘W
             default: super.keyDown(with: event)
             }
