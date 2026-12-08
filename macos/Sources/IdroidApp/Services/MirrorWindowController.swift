@@ -272,6 +272,32 @@ final class MirrorView: NSView {
     private let label = NSTextField(labelWithString: "Aguardando o celular… (aceite a gravação de tela no celular)")
     private var scrollAccum = CGSize.zero
 
+    // --- Guide: what each mouse/keyboard action does on the phone ---
+    private let guide = NSTextField(wrappingLabelWithString: """
+        Mouse
+        Clique — toque
+        Segurar — dedo pressionado (solte para tirar)
+        Segurar e arrastar — deslizar / reordenar
+        ⌥ + clique — toque longo
+        Botão direito — voltar
+        Botão do meio — tela inicial
+        Rolagem — rolar a tela
+
+        Teclado
+        Digitar — escreve no campo focado
+        Esc  ou  ⌘[ — voltar
+        ⌘H — tela inicial      ⌘T — apps recentes
+        ⌘N — notificações
+        ⌘V — colar      ⌘A — selecionar tudo
+        ⌘/ — mostrar/esconder este guia
+        ⌘W — encerrar o espelhamento
+
+        No celular: botão vermelho "Encerrar espelhamento"
+        """)
+    private let guideBox = NSVisualEffectView()
+    private let helpButton = NSButton(title: "?", target: nil, action: nil)
+    private var guideShownOnce = false
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -289,22 +315,60 @@ final class MirrorView: NSView {
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
         ])
-        toolTip = """
-            Clique: toque • Segurar: dedo pressionado (solte para tirar) • Arrastar: deslizar
-            ⌥-clique: toque longo • Botão direito / Esc / ⌘[: voltar • Botão do meio / ⌘H: início
-            ⌘T: recentes • ⌘N: notificações • ⌘V: colar • ⌘A: selecionar tudo • ⌘W: fechar
-            """
+        setupGuide()
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 0
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func setupGuide() {
+        guideBox.material = .hudWindow
+        guideBox.blendingMode = .withinWindow
+        guideBox.state = .active
+        guideBox.wantsLayer = true
+        guideBox.layer?.cornerRadius = 12
+        guideBox.translatesAutoresizingMaskIntoConstraints = false
+        guide.font = .systemFont(ofSize: 12)
+        guide.textColor = .white
+        guide.translatesAutoresizingMaskIntoConstraints = false
+        guideBox.addSubview(guide)
+        addSubview(guideBox)
+        helpButton.bezelStyle = .circular
+        helpButton.target = self
+        helpButton.action = #selector(toggleGuide)
+        helpButton.toolTip = "Guia de mouse e teclado (⌘/)"
+        helpButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(helpButton)
+        NSLayoutConstraint.activate([
+            guide.leadingAnchor.constraint(equalTo: guideBox.leadingAnchor, constant: 14),
+            guide.trailingAnchor.constraint(equalTo: guideBox.trailingAnchor, constant: -14),
+            guide.topAnchor.constraint(equalTo: guideBox.topAnchor, constant: 12),
+            guide.bottomAnchor.constraint(equalTo: guideBox.bottomAnchor, constant: -12),
+            guideBox.centerXAnchor.constraint(equalTo: centerXAnchor),
+            guideBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            guideBox.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -20),
+            helpButton.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            helpButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+        ])
+        guideBox.isHidden = true
+    }
+
+    @objc func toggleGuide() { guideBox.isHidden.toggle() }
+
+    /// Shown by itself when the picture first arrives; any click hides it.
+    private func showGuideOnce() {
+        guard !guideShownOnce else { return }
+        guideShownOnce = true
+        guideBox.isHidden = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.guideBox.isHidden = true }
+    }
+
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func enqueue(_ sample: CMSampleBuffer) {
-        label.isHidden = true
+        if !label.isHidden { label.isHidden = true; showGuideOnce() }
         if videoLayer.status == .failed { videoLayer.flush() }
         videoLayer.enqueue(sample)
     }
@@ -325,6 +389,8 @@ final class MirrorView: NSView {
 
     var isPressed = false
     override func mouseDown(with event: NSEvent) {
+        // First click while the guide is up just closes it.
+        if !guideBox.isHidden { guideBox.isHidden = true; return }
         sendPos(event)
         // ⌥-click: a steady long press at the pointer (menus, select text).
         if event.modifierFlags.contains(.option) { send?(["t": "longpress"]); return }
@@ -363,6 +429,7 @@ final class MirrorView: NSView {
             case 45: send?(["t": "key", "k": "notifications"])  // ⌘N
             case 17: send?(["t": "key", "k": "recents"])        // ⌘T: apps recentes
             case 13: window?.performClose(nil) // ⌘W
+            case 44: toggleGuide()             // ⌘/
             default: super.keyDown(with: event)
             }
             return
