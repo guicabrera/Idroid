@@ -163,7 +163,11 @@ final class InputShareController {
             peerVersion = msg["v"] as? Int ?? 1
             setupUDP(msg)
             if !remote { status = .ready }
+        case "mirror_pending":
+            mirrorAck?.cancel(); mirrorAck = nil
+            mirror.showStatus("O celular recebeu o pedido.\nSe a tela de permissão não abriu, toque na notificação \"Espelhar a tela no Mac\".")
         case "mirror_ready":
+            mirrorAck?.cancel(); mirrorAck = nil
             guard let port = msg["port"] as? Int, let key = msg["key"] as? String else { return }
             mirror.open(addrs: phoneAddrs, port: port, key: key,
                         width: msg["w"] as? Int ?? 720, height: msg["h"] as? Int ?? 1600, title: mirrorTitle)
@@ -208,7 +212,18 @@ final class InputShareController {
         mirror.showWaiting(title: mirrorTitle)
         onMirrorChange?(true)
         send(["t": "mirror", "on": "true"])
+        // Phones on 0.29+ answer "mirror_pending" at once; silence means the
+        // accessibility service is not really listening.
+        mirrorAck?.cancel()
+        let ack = DispatchWorkItem { [weak self] in
+            guard let self, self.mirror.isOpen else { return }
+            self.mirror.showStatus("O celular não respondeu.\nNo celular: Configurações → Acessibilidade → desligue e religue o Idroid, e tente de novo.")
+        }
+        mirrorAck = ack
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: ack)
     }
+
+    private var mirrorAck: DispatchWorkItem?
 
     func stopMirror() {
         mirror.close(notify: true)

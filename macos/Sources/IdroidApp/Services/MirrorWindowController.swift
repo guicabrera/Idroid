@@ -28,6 +28,12 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
         view?.showMessage("Aguardando o celular…\nAceite \"Começar a gravar/transmitir\" na tela do celular.")
     }
 
+    /// Updates the waiting text while the phone has not started streaming.
+    func showStatus(_ text: String) {
+        guard connection == nil else { return }
+        view?.showMessage(text)
+    }
+
     func open(addrs: [String], port: Int, key: String, width: Int, height: Int, title: String) {
         connection?.cancel()
         buffer = Data()

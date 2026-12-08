@@ -292,8 +292,38 @@ class MirrorService : Service() {
 
 /** Invisible activity that shows Android's screen-capture consent and hands the result to MirrorService. */
 class MirrorConsentActivity : Activity() {
+    companion object {
+        private const val NOTIFICATION_ID = 4711
+
+        /** Fallback prompt when the consent screen can't open by itself. */
+        fun notify(context: android.content.Context, consent: Intent) {
+            val pi = android.app.PendingIntent.getActivity(
+                context, 3, consent,
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val n = android.app.Notification.Builder(context, com.idroid.app.IdroidApplication.CHANNEL_AGENTS)
+                .setSmallIcon(android.R.drawable.ic_menu_slideshow)
+                .setContentTitle("Espelhar a tela no Mac")
+                .setContentText("Toque para permitir o espelhamento")
+                .setCategory(android.app.Notification.CATEGORY_CALL)
+                .setContentIntent(pi)
+                .setFullScreenIntent(pi, true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(120_000)
+                .build()
+            runCatching {
+                context.getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID, n)
+            }
+        }
+
+        fun cancel(context: android.content.Context) {
+            context.getSystemService(android.app.NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cancel(this)
         val manager = getSystemService(MediaProjectionManager::class.java)
         @Suppress("DEPRECATION")
         startActivityForResult(manager.createScreenCaptureIntent(), 1)

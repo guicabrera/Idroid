@@ -301,12 +301,18 @@ class InputControlService : AccessibilityService() {
     private var mirrorInput = false
 
     private fun startMirror() {
-        // Bound accessibility services may start activities from the background.
-        startActivity(
-            Intent(this, MirrorConsentActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
-            ),
+        // Tell the Mac the request arrived, so it stops guessing.
+        send { put("t", "mirror_pending") }
+        val consent = Intent(this, MirrorConsentActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
         )
+        // Plan B: Android may silently block background activity starts
+        // (service rebound after an update, OEM restrictions). A tappable,
+        // full-screen notification always reaches the user.
+        MirrorConsentActivity.notify(this, consent)
+        // Bound accessibility services may start activities from the background.
+        runCatching { startActivity(consent) }
+            .onFailure { android.util.Log.w("Idroid", "mirror consent start blocked", it) }
     }
 
     // --- Gestures ---------------------------------------------------------------
