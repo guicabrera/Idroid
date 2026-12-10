@@ -846,21 +846,33 @@ fun AgentsScreen(
                     }
                 },
                 actions = {
+                    var moreOpen by remember { mutableStateOf(false) }
+                    val f = state?.floors?.firstOrNull { it.name == floor }
                     if (!showArchived && panel == null) {
                         IconButton(onClick = { panel = AgentsPanel.Routines }) { Icon(Icons.Filled.Refresh, "Rotinas") }
-                        if (floor != ALL_FLOORS) {
-                            IconButton(onClick = { panel = AgentsPanel.Digest }) { Icon(Icons.AutoMirrored.Filled.List, "Digest") }
-                            IconButton(onClick = { panel = AgentsPanel.Repo }) { Icon(Icons.Filled.Folder, "Repo do floor") }
-                        }
                     }
                     if (!showArchived) IconButton(onClick = { showArchived = true }) { Icon(Icons.Outlined.Archive, "Arquivados") }
-                    IconButton(onClick = { configOpen = true }) { Icon(Icons.Filled.Settings, "Configurar") }
-                    val f = state?.floors?.firstOrNull { it.name == floor }
-                    if (f != null && !showArchived) {
-                        IconButton(onClick = {
-                            val body = buildJsonObject { put("floor", f.name); put("paused", !f.paused) }.toString()
-                            act(if (f.paused) "Retomando…" else "Pausando…", "POST", "/orchestrator/pause", body)
-                        }) { Icon(if (f.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (f.paused) "Retomar floor" else "Pausar floor") }
+                    IconButton(onClick = { moreOpen = true }) { Icon(Icons.Filled.MoreVert, "Mais opções") }
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        if (!showArchived && panel == null && floor != ALL_FLOORS) {
+                            DropdownMenuItem(text = { Text("Digest") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+                                onClick = { moreOpen = false; panel = AgentsPanel.Digest })
+                            DropdownMenuItem(text = { Text("Repo do floor") }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
+                                onClick = { moreOpen = false; panel = AgentsPanel.Repo })
+                        }
+                        if (f != null && !showArchived) {
+                            DropdownMenuItem(
+                                text = { Text(if (f.paused) "Retomar floor" else "Pausar floor") },
+                                leadingIcon = { Icon(if (f.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, null) },
+                                onClick = {
+                                    moreOpen = false
+                                    val body = buildJsonObject { put("floor", f.name); put("paused", !f.paused) }.toString()
+                                    act(if (f.paused) "Retomando…" else "Pausando…", "POST", "/orchestrator/pause", body)
+                                },
+                            )
+                        }
+                        DropdownMenuItem(text = { Text("Configurar") }, leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                            onClick = { moreOpen = false; configOpen = true })
                     }
                 },
             )

@@ -65,6 +65,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.idroid.app.IdroidApplication
@@ -252,9 +254,9 @@ fun TerminalTabs(
                                         },
                                         null, Modifier.size(16.dp),
                                     )
-                                    Text(" ${tab.title}", fontSize = 13.sp, maxLines = 1)
+                                    Text(" ${tab.title}", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
                                     TabStatusMark(tab.status, tab.unread)
-                                    IconButton(onClick = { close(tab) }, modifier = Modifier.size(28.dp)) {
+                                    IconButton(onClick = { close(tab) }, modifier = Modifier.size(48.dp)) {
                                         Icon(Icons.Filled.Close, "Close ${tab.title}", Modifier.size(14.dp))
                                     }
                                 }
