@@ -461,10 +461,15 @@ fun CopilotScreen(
                                     null, COPILOT_GLOBAL -> null
                                     else -> state?.projects?.firstOrNull { it.id == project }?.name
                                 }
-                                Text(projectName?.let { "Copilot · $it" } ?: "Copilot", style = MaterialTheme.typography.titleMedium, maxLines = 1)
                                 Text(
                                     state?.sessions?.firstOrNull { it.id == sessionId }?.title ?: "New chat",
-                                    fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    projectName?.let { "Copilot · $it" } ?: "Copilot",
+                                    fontSize = 11.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
                             }
                             IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.ArrowDropDown, "Conversations") }
@@ -530,7 +535,8 @@ fun CopilotScreen(
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
+        Box(Modifier.padding(padding).fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.fillMaxSize().widthIn(max = 720.dp)) {
             error?.let {
                 Text(
                     if (it.contains("isn't running")) "Open Obsidian on ${device.name}: the Idroid Bridge plugin runs inside it." else it,
@@ -540,13 +546,14 @@ fun CopilotScreen(
             }
             if (missing) Text(
                 "Este chat não está ativo no Mac (hibernado ou fechado). Mostrando a última versão.",
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(12.dp),
-                color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall,
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 16.dp, vertical = 6.dp),
+                color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.labelMedium,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (state == null && error == null) item {
@@ -661,6 +668,7 @@ fun CopilotScreen(
                     else Icon(Icons.AutoMirrored.Filled.Send, "Send")
                 }
             }
+        }
         }
     }
 }
