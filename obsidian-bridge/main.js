@@ -307,8 +307,18 @@ module.exports = class IdroidBridge extends Plugin {
         this.phoneChats.set(id, { close: false, sig: "", changed: Date.now() });
         if (session.ready) await session.ready;
       }
-      const ui = m.getChatUIState(id);
-      if (!ui) return this.json(res, 404, { error: "conversation not found" });
+      let ui = m.getChatUIState(id);
+      if (!ui && id) {
+        // The chat is hibernated/closed on the Mac: wake the run behind it and send there.
+        try {
+          const run = this.orchestrator().listRuns().find((r) => r.sessionId === id);
+          if (run) {
+            const woken = await this.orchestrator().reopen(run.path);
+            if (woken) { id = woken; ui = m.getChatUIState(id); }
+          }
+        } catch (e) { /* falls through to the 404 below */ }
+      }
+      if (!ui) return this.json(res, 404, { error: "Este chat não está mais aberto no Mac e não consegui reabri-lo. Abra-o pela aba Agentes." });
       ui.sendMessage(text || "(see the attached files)", { notes, urls: [], webTabs: [] }, images.length ? images : undefined);
       this.watch();
       return this.json(res, 200, { session: id });
