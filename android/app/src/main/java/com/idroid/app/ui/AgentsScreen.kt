@@ -824,7 +824,9 @@ fun AgentsScreen(
         )
     }
 
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Scaffold(
+        modifier = Modifier.widthIn(max = 840.dp),
         topBar = {
             if (chrome) TopAppBar(
                 navigationIcon = {
@@ -1123,6 +1125,7 @@ fun AgentsScreen(
                 if (runs.isEmpty()) item { EmptyHint("Nenhum chat neste floor ainda. Toque em “Novo chat aqui”.") }
             }
         }
+    }
     }
 }
 
