@@ -211,6 +211,7 @@ fun CopilotScreen(
     var state by remember { mutableStateOf<CopilotState?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var sessionId by remember { mutableStateOf(initialSession) }
+    var lastChat by remember { mutableStateOf<com.idroid.app.data.CopilotChat?>(null) }
     // Composing a new chat: show no conversation until the first message creates one
     // (otherwise the Mac's open chat would be adopted).
     var newChat by remember { mutableStateOf(startNew) }
@@ -299,6 +300,7 @@ fun CopilotScreen(
                 .onSuccess { s ->
                     error = null
                     state = s
+                    s.session?.let { lastChat = it }
                     since = s.version
                     if (project == null) project = s.project
                     if (sessionId == null && !newChat) sessionId = s.session?.id
@@ -322,7 +324,10 @@ fun CopilotScreen(
         }
     }
 
-    val chat = state?.session
+    // Keep the last transcript when the Mac stops serving the chat (hibernated,
+    // closed or Obsidian reloading), instead of blanking the screen.
+    val missing = state != null && state?.session == null && sessionId != null && lastChat?.id == sessionId
+    val chat = state?.session ?: if (missing) lastChat else null
     LaunchedEffect(chat?.messages?.size, chat?.messages?.lastOrNull()?.text?.length, chat?.permissions?.size, chat?.questions?.size) {
         val count = (chat?.messages?.size ?: 0) + (chat?.permissions?.size ?: 0) + (chat?.questions?.size ?: 0)
         if (count > 0) listState.animateScrollToItem(count - 1)
@@ -533,6 +538,11 @@ fun CopilotScreen(
                     color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall,
                 )
             }
+            if (missing) Text(
+                "Este chat não está ativo no Mac (hibernado ou fechado). Mostrando a última versão.",
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(12.dp),
+                color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall,
+            )
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
