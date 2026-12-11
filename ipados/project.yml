@@ -1,0 +1,61 @@
+# Idroid for iPad. `xcodegen` turns this into Idroid.xcodeproj (not in git);
+# scripts/run.sh builds, installs and launches on the connected iPad.
+name: Idroid
+options:
+  bundleIdPrefix: com.idroid
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: J6L5M8DF8Z
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Idroid:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources
+      # Shared with the macOS app: Foundation-only code plus the views that
+      # drive a Mac (terminal, Copilot) and pairing. Everything AppKit stays there.
+      - path: ../macos/Sources/IdroidApp
+        group: Shared
+        includes:
+          - Models/RelayModels.swift
+          - Data/RelayAPIClient.swift
+          - Data/PairingStore.swift
+          - Data/RemoteCommands.swift
+          - Data/CommandStore.swift
+          - Services/RelaySyncController.swift
+          - Services/CommandResponder.swift
+          - Services/FileShareResponder.swift
+          - Data/SharedFoldersStore.swift
+          - UI/SharedStyle.swift
+          - UI/PairingView.swift
+          - UI/PairingQRCode.swift
+          - UI/Remote/RemoteTerminalView.swift
+          - UI/Remote/RemoteCopilotView.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.idroid.ipad
+        TARGETED_DEVICE_FAMILY: "2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Idroid
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+    info:
+      path: Resources/Info.plist
+      properties:
+        # The relay is plain http on the tailnet (WireGuard already encrypts it).
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.idroid.ipad
+            CFBundleURLSchemes: [idroid]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: false
