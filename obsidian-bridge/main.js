@@ -483,6 +483,24 @@ module.exports = class IdroidBridge extends Plugin {
           if (!api.setFloorInstructions) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para editar instruções de floor." });
           await api.setFloorInstructions(String(body.floor), String(body.text || ""));
           return this.json(res, 200, {});
+        case "POST /orchestrator/floor-rename": {
+          if (!api.renameFloor) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para renomear floors." });
+          const floor = String(body.floor || "");
+          const name = String(body.name || "");
+          if (!floor || !name) return this.json(res, 400, { error: "floor e name são obrigatórios." });
+          return this.json(res, 200, { error: (await api.renameFloor(floor, name)) || null });
+        }
+        case "POST /orchestrator/floor-goal": {
+          if (!api.setFloorGoal) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para editar o objetivo do floor." });
+          const floor = String(body.floor || "");
+          if (!floor) return this.json(res, 400, { error: "floor é obrigatório." });
+          try {
+            await api.setFloorGoal(floor, String(body.text || ""));
+            return this.json(res, 200, { ok: true });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
         case "POST /orchestrator/floor": {
           if (!api.createFloor) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para criar floors." });
           const name = typeof body.name === "string" ? body.name.trim() : "";
