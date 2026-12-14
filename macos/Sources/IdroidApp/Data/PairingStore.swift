@@ -22,6 +22,7 @@ final class PairingStore {
     private let account = "default"
 
     func load() -> PairingConfig? {
+        if let config = loadFallback() { return config }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -32,6 +33,16 @@ final class PairingStore {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return try? JSONDecoder().decode(PairingConfig.self, from: data)
+    }
+
+    /// Checked before the Keychain so a headless Mac (the Mac mini after a
+    /// rebuild, when the Keychain would block on an access prompt nobody can
+    /// click) still pairs: ~/.idroid/pairing.json, same JSON, mode 0600.
+    private func loadFallback() -> PairingConfig? {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".idroid/pairing.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(PairingConfig.self, from: data)
     }
 
