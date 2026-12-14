@@ -441,25 +441,3 @@ private struct SharingSheet: View {
         .frame(width: 480, height: 360)
     }
 }
-
-extension FSEntry {
-    var symbolName: String {
-        if isDir { return "folder.fill" }
-        let type = mime ?? ""
-        if type.hasPrefix("image/") { return "photo" }
-        if type.hasPrefix("video/") { return "film" }
-        if type.hasPrefix("audio/") { return "waveform" }
-        if type == "application/pdf" { return "doc.richtext" }
-        if type.contains("zip") || type.contains("compressed") { return "doc.zipper" }
-        if type.hasPrefix("text/") { return "doc.text" }
-        return "doc"
-    }
-
-    /// For sorting by the Modified column; undated entries sort first.
-    var sortDate: Date { modifiedDate ?? .distantPast }
-
-    var modifiedDate: Date? {
-        guard let modified else { return nil }
-        return ISO8601DateFormatter.relay.date(from: modified) ?? ISO8601DateFormatter().date(from: modified)
-    }
-}

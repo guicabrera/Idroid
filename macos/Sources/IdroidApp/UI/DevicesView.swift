@@ -210,15 +210,6 @@ struct AddDeviceSheet: View {
     }
 }
 
-extension ISO8601DateFormatter {
-    /// Go's time.Time JSON uses RFC 3339 with optional fractional seconds.
-    static let relay: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-}
-
 /// Asks which folder on the other Mac VS Code should open (empty = its vault).
 @MainActor
 private func askFolder(_ device: PeerDevice) -> String? {

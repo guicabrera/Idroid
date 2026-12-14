@@ -17,11 +17,6 @@ struct ContentView: View {
     }
 }
 
-extension Color {
-    /// The brand indigo from the app icon (and the Android app's primary color).
-    static let idroidIndigo = Color(red: 0x4F / 255, green: 0x46 / 255, blue: 0xE5 / 255)
-}
-
 /// Sidebar + detail layout once this Mac is paired.
 struct MainView: View {
     @EnvironmentObject var appState: AppState
@@ -114,17 +109,6 @@ private struct Sidebar: View {
     }
 }
 
-struct OnlineDot: View {
-    let online: Bool
-
-    var body: some View {
-        Circle()
-            .fill(online ? Color.green : Color.secondary.opacity(0.4))
-            .frame(width: 8, height: 8)
-            .help(online ? "Online" : "Offline")
-    }
-}
-
 /// Transient "Sent" / "Saved" confirmation and error messages.
 private struct StatusBanner: View {
     @EnvironmentObject var appState: AppState
@@ -150,42 +134,5 @@ private struct StatusBanner: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         .padding(12)
         .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-}
-
-extension PeerDevice {
-    /// Best guess from the name; the relay doesn't know device types.
-    var symbolName: String {
-        let lower = name.lowercased()
-        if lower.contains("ipad") { return "ipad" }
-        if lower.contains("mini") { return "macmini" }
-        if lower.contains("mac") || lower.contains("book") { return "laptopcomputer" }
-        return "iphone"
-    }
-}
-
-extension ItemMeta {
-    var displayTitle: String {
-        if kind == ItemKind.text { return "Text" }
-        return filename ?? "File"
-    }
-
-    var isImage: Bool { contentType.hasPrefix("image/") }
-    var isCopyable: Bool { kind == ItemKind.text || isImage }
-
-    var symbolName: String {
-        if kind == ItemKind.text { return "text.alignleft" }
-        if contentType.hasPrefix("image/") { return "photo" }
-        if contentType.hasPrefix("video/") { return "film" }
-        if contentType.hasPrefix("audio/") { return "waveform" }
-        if contentType == "application/pdf" { return "doc.richtext" }
-        if contentType.contains("zip") || contentType.contains("compressed") { return "doc.zipper" }
-        return "doc"
-    }
-
-    var createdDate: Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: createdAt) ?? ISO8601DateFormatter().date(from: createdAt)
     }
 }
