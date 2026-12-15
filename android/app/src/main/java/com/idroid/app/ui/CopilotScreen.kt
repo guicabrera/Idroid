@@ -715,7 +715,9 @@ private fun MessageBubble(m: CopilotMessage) {
                     Text(path.substringAfterLast('/'), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
             }
-            if (m.text.isNotBlank()) SelectionContainer { Text(m.text, style = MaterialTheme.typography.bodyMedium) }
+            if (m.text.isNotBlank()) SelectionContainer {
+                if (mine) Text(m.text, style = MaterialTheme.typography.bodyMedium) else MarkdownText(m.text)
+            }
         }
     }
 }
