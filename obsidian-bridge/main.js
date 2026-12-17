@@ -644,7 +644,17 @@ module.exports = class IdroidBridge extends Plugin {
           try {
             if (body.floor) {
               if (!api.archiveFloor) return this.json(res, 501, { error: reload });
-              await api.archiveFloor(String(body.floor), reason);
+              const count = await api.archiveFloor(String(body.floor), reason);
+              return this.json(res, 200, { ok: true, count: Number(count) || 0 });
+            } else if (body.olderThanDays !== undefined) {
+              if (!api.archive) return this.json(res, 501, { error: reload });
+              const result = await api.archive({
+                olderThanDays: Number(body.olderThanDays) || 0,
+                statuses: Array.isArray(body.statuses) ? body.statuses.map(String) : ["done", "cancelled"],
+                removeWorktrees: !!body.removeWorktrees,
+                floor: body.floor ? String(body.floor) : undefined,
+              });
+              return this.json(res, 200, { ok: true, result });
             } else if (body.run) {
               if (!api.archiveRun) return this.json(res, 501, { error: reload });
               const blocker = api.archiveBlocker ? api.archiveBlocker(String(body.run)) : null;
@@ -657,6 +667,37 @@ module.exports = class IdroidBridge extends Plugin {
             return this.json(res, 409, { error: String(e.message || e) });
           }
           return this.json(res, 200, { ok: true });
+        }
+        case "POST /orchestrator/archive-preview": {
+          if (!api.previewArchive) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          try {
+            const runs = api.previewArchive({
+              olderThanDays: Number(body.olderThanDays) || 0,
+              statuses: Array.isArray(body.statuses) ? body.statuses.map(String) : ["done", "cancelled"],
+              floor: body.floor ? String(body.floor) : undefined,
+            });
+            return this.json(res, 200, { ok: true, runs: runs.map((r) => ({ path: r.path, title: r.title })) });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/clean-floor": {
+          if (!api.cleanFloor) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          if (!body.floor) return this.json(res, 400, { error: "floor é obrigatório." });
+          try {
+            return this.json(res, 200, { ok: true, result: await api.cleanFloor(String(body.floor), { newSessions: body.newSessions !== false }) });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/delete-floor": {
+          if (!api.deleteFloor) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          if (!body.floor) return this.json(res, 400, { error: "floor é obrigatório." });
+          try {
+            return this.json(res, 200, { ok: true, count: Number(await api.deleteFloor(String(body.floor))) || 0 });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
         }
         case "GET /orchestrator/archived": {
           if (!api.listArchived) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
