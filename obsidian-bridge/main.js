@@ -490,6 +490,18 @@ module.exports = class IdroidBridge extends Plugin {
           if (!floor || !name) return this.json(res, 400, { error: "floor e name são obrigatórios." });
           return this.json(res, 200, { error: (await api.renameFloor(floor, name)) || null });
         }
+        case "POST /orchestrator/floor-card": {
+          if (!api.placeCard) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para pôr cards em floors." });
+          const floor = String(body.floor || "");
+          const title = String(body.title || "");
+          const runPath = String(body.runPath || "");
+          if (!floor || !title || !runPath) return this.json(res, 400, { error: "floor, title e runPath são obrigatórios." });
+          try {
+            return this.json(res, 200, { ok: true, via: await api.placeCard(floor, { title, runPath }) });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
         case "POST /orchestrator/floor-goal": {
           if (!api.setFloorGoal) return this.json(res, 501, { error: "Recarregue o Obsidian do Mac (Cmd+R) para editar o objetivo do floor." });
           const floor = String(body.floor || "");
