@@ -78,3 +78,24 @@ test("POST /orchestrator/assign-task valida e repassa", async () => {
   assert.equal(ok.status, 200);
   assert.deepEqual(calls, [["t.md", "r.md", "normal"]]);
 });
+
+test("GET /orchestrator/channel junta boards e mensagens", async () => {
+  const files = {
+    "Agents/Channel/boards/a.json": JSON.stringify({ $version: 1, data: { device: "a", updatedAt: Date.now(), agents: [{ run: "r", title: "T", status: "running", doing: "" }], tasks: [], locks: [] } }),
+    "Agents/Channel/messages.jsonl": '{"id":"m1","at":2,"from":"x","to":"all","text":"oi"}\nlixo\n{"id":"m1","at":3,"text":"dup"}\n',
+  };
+  const adapter = {
+    exists: async (p) => p === "Agents/Channel/boards" || p in files,
+    list: async () => ({ files: ["Agents/Channel/boards/a.json"] }),
+    read: async (p) => files[p],
+  };
+  const out = {};
+  const self = Object.create(Bridge.prototype);
+  self.app = { vault: { adapter } };
+  self.orchestrator = () => ({});
+  self.json = (_r, status, obj) => Object.assign(out, { status, obj });
+  await self.handleOrchestrator({ method: "GET" }, {}, new URL("http://x/orchestrator/channel"), {});
+  assert.equal(out.status, 200);
+  assert.equal(out.obj.agents[0].online, true);
+  assert.equal(out.obj.messages.length, 1);
+});

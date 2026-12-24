@@ -403,6 +403,47 @@ module.exports = class IdroidBridge extends Plugin {
     return this.json(res, 404, { error: "unknown endpoint" });
   }
 
+  async readChannel() {
+    const ad = this.app.vault.adapter;
+    const now = Date.now();
+    const STALE = 10 * 60000;
+    const boards = [];
+    if (await ad.exists("Agents/Channel/boards")) {
+      const listing = await ad.list("Agents/Channel/boards");
+      for (const f of listing.files.filter((x) => x.endsWith(".json"))) {
+        try {
+          const raw = JSON.parse(await ad.read(f));
+          const b = raw && raw.data ? raw.data : raw;
+          boards.push({ device: String(b.device || f.split("/").pop().replace(/\.json$/, "")), updatedAt: Number(b.updatedAt) || 0, agents: b.agents || [], tasks: b.tasks || [], locks: b.locks || [] });
+        } catch {}
+      }
+    }
+    let messages = [];
+    if (await ad.exists("Agents/Channel/messages.jsonl")) {
+      const seen = new Set();
+      for (const line of (await ad.read("Agents/Channel/messages.jsonl")).split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          const m = JSON.parse(line);
+          if (!m.id || seen.has(m.id) || !String(m.text || "").trim()) continue;
+          seen.add(m.id);
+          messages.push({ id: String(m.id), at: Number(m.at) || 0, device: String(m.device || ""), from: String(m.from || "?"), to: String(m.to || "all"), text: String(m.text).slice(0, 2000) });
+        } catch {}
+      }
+      messages.sort((a, b) => a.at - b.at);
+      messages = messages.slice(-100);
+    }
+    const devices = boards.map((b) => ({ device: b.device, updatedAt: b.updatedAt, online: now - b.updatedAt < STALE }));
+    const online = new Map(devices.map((d) => [d.device, d.online]));
+    return {
+      devices,
+      agents: boards.flatMap((b) => b.agents.map((a) => ({ ...a, device: b.device, online: !!online.get(b.device) }))),
+      tasks: boards.flatMap((b) => b.tasks.map((t) => ({ ...t, device: b.device }))),
+      locks: boards.flatMap((b) => b.locks.map((l) => ({ ...l, device: b.device }))),
+      messages,
+    };
+  }
+
   async handleOrchestrator(req, res, url, body) {
     let api;
     try { api = this.orchestrator(); } catch (e) { return this.json(res, 503, { error: String(e.message || e) }); }
@@ -554,6 +595,13 @@ module.exports = class IdroidBridge extends Plugin {
             return this.json(res, 409, { error: String(e.message || e) });
           }
           return this.json(res, 200, { ok: true });
+        }
+        case "GET /orchestrator/channel": {
+          try {
+            return this.json(res, 200, await this.readChannel());
+          } catch (e) {
+            return this.json(res, 500, { error: "Falha ao ler o canal: " + String(e.message || e) });
+          }
         }
         case "GET /orchestrator/tasks": {
           if (!api.allTasks) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });

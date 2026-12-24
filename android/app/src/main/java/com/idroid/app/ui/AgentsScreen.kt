@@ -863,6 +863,12 @@ fun AgentsScreen(
                             DropdownMenuItem(text = { Text("Repo do floor") }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
                                 onClick = { moreOpen = false; panel = AgentsPanel.Repo })
                         }
+                        if (!showArchived && panel == null) {
+                            DropdownMenuItem(text = { Text("Planejamento") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+                                onClick = { moreOpen = false; panel = AgentsPanel.Planning })
+                            DropdownMenuItem(text = { Text("Canal") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+                                onClick = { moreOpen = false; panel = AgentsPanel.Channel })
+                        }
                         if (f != null && !showArchived) {
                             DropdownMenuItem(
                                 text = { Text(if (f.paused) "Retomar floor" else "Pausar floor") },

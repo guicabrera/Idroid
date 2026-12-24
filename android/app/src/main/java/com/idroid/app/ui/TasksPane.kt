@@ -153,6 +153,8 @@ fun TasksPane(
                             if (r.waitingFor.isNotEmpty()) " · espera ${r.waitingFor.joinToString()}" else "",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val now = mine.firstOrNull { it.owner == r.path && it.state == "andamento" }
+                    Text("Task atual: " + (now?.task ?: "nenhuma"), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     q.forEachIndexed { i, t ->
                         Column(Modifier.padding(top = 4.dp)) {
                             Text("${i + 1}. [${priorityLabel(t.priority)}] ${t.task}", style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
