@@ -559,6 +559,32 @@ module.exports = class IdroidBridge extends Plugin {
           if (!api.allTasks) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
           return this.json(res, 200, { tasks: api.allTasks() });
         }
+        case "GET /orchestrator/planning": {
+          if (!api.planning) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const notes = api.planning();
+          const runs = api.listRuns ? api.listRuns() : [];
+          const stem = (v) => {
+            const m = /^\[\[([^\]|#]+)/.exec(String(v || "").trim());
+            return m ? m[1].split("/").pop().replace(/\.md$/, "") : null;
+          };
+          const agents = runs
+            .filter((r) => !r.archived && !r.internal)
+            .map((r) => ({ path: r.path, title: r.title, status: r.status, task: stem(r.task) }));
+          return this.json(res, 200, { notes, agents });
+        }
+        case "POST /orchestrator/assign-task": {
+          if (!api.assignTask) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const task = String(body.task || "");
+          const run = String(body.run || "");
+          const priority = body.priority === undefined ? "normal" : body.priority;
+          if (!task || !run) return this.json(res, 400, { error: "task e run são obrigatórios." });
+          if (!["normal", "high"].includes(priority)) return this.json(res, 400, { error: 'priority deve ser "normal" ou "high".' });
+          try {
+            return this.json(res, 200, { ok: true, id: String((await api.assignTask(task, run, priority)) || "") });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
         case "POST /orchestrator/queue": {
           if (!api.queueTask) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
           const target = String(body.target || "");

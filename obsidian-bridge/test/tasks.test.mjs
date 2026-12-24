@@ -57,3 +57,24 @@ test("clean-floor-summary devolve o caminho do sumário", async () => {
 test("rotas novas dão 501 com plugin antigo", async () => {
   assert.equal((await call({}, "GET", "/orchestrator/tasks", {})).status, 501);
 });
+
+test("GET /orchestrator/planning liga agentes às tasks", async () => {
+  const api = {
+    planning: () => [{ name: "CO-09-01-x", kind: "Task" }],
+    listRuns: () => [{ path: "r.md", title: "A", status: "running", task: "[[CO-09-01-x]]" }, { path: "z.md", title: "Z", archived: true }],
+  };
+  const r = await call(api, "GET", "/orchestrator/planning", {});
+  assert.equal(r.obj.notes.length, 1);
+  assert.deepEqual(r.obj.agents, [{ path: "r.md", title: "A", status: "running", task: "CO-09-01-x" }]);
+  assert.equal((await call({}, "GET", "/orchestrator/planning", {})).status, 501);
+});
+
+test("POST /orchestrator/assign-task valida e repassa", async () => {
+  const calls = [];
+  const api = { assignTask: async (...a) => (calls.push(a), "ok") };
+  assert.equal((await call(api, "POST", "/orchestrator/assign-task", { task: "t.md" })).status, 400);
+  assert.equal((await call(api, "POST", "/orchestrator/assign-task", { task: "t.md", run: "r.md", priority: "low" })).status, 400);
+  const ok = await call(api, "POST", "/orchestrator/assign-task", { task: "t.md", run: "r.md" });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(calls, [["t.md", "r.md", "normal"]]);
+});
