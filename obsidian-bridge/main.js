@@ -559,6 +559,12 @@ module.exports = class IdroidBridge extends Plugin {
           if (!api.allTasks) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
           return this.json(res, 200, { tasks: api.allTasks() });
         }
+        case "GET /orchestrator/inbox": {
+          if (!api.mailbox) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = url.searchParams.get("run");
+          if (!run) return this.json(res, 400, { error: "run obrigatório" });
+          return this.json(res, 200, { entries: await api.mailbox(run), unread: await api.unreadCount(run) });
+        }
         case "POST /orchestrator/queue": {
           if (!api.queueTask) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
           const target = String(body.target || "");
