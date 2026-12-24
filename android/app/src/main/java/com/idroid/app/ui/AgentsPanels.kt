@@ -41,7 +41,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** Telas do digest, das rotinas e do repo do floor (rotas /orchestrator/digest, /routine e /floor-repo). */
-enum class AgentsPanel { Digest, Routines, Repo }
+enum class AgentsPanel { Digest, Routines, Repo, Tasks }
 
 @Serializable
 data class DigestEntry(
@@ -72,6 +72,7 @@ fun AgentsPanelHost(
     floor: String,
     runs: List<OrchRun>,
     call: suspend (method: String, path: String, body: String?) -> String,
+    callLong: suspend (path: String, body: String) -> String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -83,6 +84,7 @@ fun AgentsPanelHost(
                     AgentsPanel.Digest -> "Digest"
                     AgentsPanel.Routines -> "Rotinas"
                     AgentsPanel.Repo -> "Repo do floor"
+                    AgentsPanel.Tasks -> "Fila e tarefas"
                 } + if (floor.isNotEmpty()) " · $floor" else "",
                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -91,6 +93,7 @@ fun AgentsPanelHost(
             AgentsPanel.Digest -> DigestPane(floor, call)
             AgentsPanel.Routines -> RoutinesPane(runs, call)
             AgentsPanel.Repo -> RepoPane(floor, call)
+            AgentsPanel.Tasks -> TasksPane(floor, runs, call, callLong)
         }
     }
 }

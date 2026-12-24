@@ -87,6 +87,7 @@ import com.idroid.app.data.LibraryResult
 import com.idroid.app.data.HibernateResult
 import com.idroid.app.data.MemorySettings
 import com.idroid.app.data.OrchHibernate
+import com.idroid.app.data.OrchTasks
 import com.idroid.app.data.OrchArchive
 import com.idroid.app.data.ArchiveResult
 import com.idroid.app.data.ArchivedListResult
@@ -389,9 +390,9 @@ fun AgentsScreen(
         )
     }
 
-    suspend fun callLong(path: String, body: String): String {
+    suspend fun callLong(path: String, body: String, timeoutS: Int = OrchSession.NEW_SESSION_TIMEOUT_S): String {
         val out = StringBuilder()
-        val result = api.execCommand(pairing, device.id, ExecRequest(command = OrchSession.longCallCommand(path), input = body)) { out.append(it) }
+        val result = api.execCommand(pairing, device.id, ExecRequest(command = OrchSession.longCallCommand(path, timeoutS), input = body)) { out.append(it) }
         if (result.exit != 0) throw IllegalStateException(out.toString().trim().ifEmpty { if (result.exit == 28) "Tempo esgotado esperando o Mac (120 s)." else "bridge saiu com ${result.exit}" })
         return out.toString().trim()
     }
@@ -857,6 +858,8 @@ fun AgentsScreen(
                         if (!showArchived && panel == null && floor != ALL_FLOORS) {
                             DropdownMenuItem(text = { Text("Digest") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
                                 onClick = { moreOpen = false; panel = AgentsPanel.Digest })
+                            DropdownMenuItem(text = { Text("Fila e tarefas") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+                                onClick = { moreOpen = false; panel = AgentsPanel.Tasks })
                             DropdownMenuItem(text = { Text("Repo do floor") }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
                                 onClick = { moreOpen = false; panel = AgentsPanel.Repo })
                         }
@@ -892,6 +895,7 @@ fun AgentsScreen(
                 floor = if (floor == ALL_FLOORS) "" else floor,
                 runs = state?.runs.orEmpty().filter { floor == ALL_FLOORS || it.floor == floor },
                 call = { m, path, body -> call(m, path, body) },
+                callLong = { path, body -> callLong(path, body, OrchTasks.SUMMARY_TIMEOUT_S) },
                 onBack = { panel = null },
                 modifier = Modifier.padding(padding),
             )
