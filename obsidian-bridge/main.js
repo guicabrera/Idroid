@@ -555,6 +555,68 @@ module.exports = class IdroidBridge extends Plugin {
           }
           return this.json(res, 200, { ok: true });
         }
+        case "GET /orchestrator/tasks": {
+          if (!api.allTasks) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          return this.json(res, 200, { tasks: api.allTasks() });
+        }
+        case "POST /orchestrator/queue": {
+          if (!api.queueTask) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const target = String(body.target || "");
+          const task = String(body.task || "").trim();
+          const priority = body.priority === undefined ? "normal" : body.priority;
+          if (!target || !task) return this.json(res, 400, { error: "target e task são obrigatórios." });
+          if (!["high", "normal", "low"].includes(priority)) return this.json(res, 400, { error: 'priority deve ser "high", "normal" ou "low".' });
+          const parent = typeof body.parent === "string" && body.parent.trim() ? body.parent.trim() : null;
+          try {
+            return this.json(res, 200, { ok: true, id: String(await api.queueTask(target, task, priority, parent) || "") });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/queue-cancel":
+        case "POST /orchestrator/queue-move":
+        case "POST /orchestrator/queue-jump": {
+          const action = url.pathname.endsWith("cancel") ? "cancelQueued" : url.pathname.endsWith("move") ? "moveQueued" : "jumpQueue";
+          if (!api[action]) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          const id = String(body.id || "");
+          if (!run || !id) return this.json(res, 400, { error: "run e id são obrigatórios." });
+          try {
+            let ok;
+            if (action === "moveQueued") {
+              if (body.direction !== "up" && body.direction !== "down") return this.json(res, 400, { error: 'direction deve ser "up" ou "down".' });
+              ok = await api.moveQueued(run, id, body.direction);
+            } else {
+              ok = await api[action](run, id);
+            }
+            return ok ? this.json(res, 200, { ok: true }) : this.json(res, 409, { error: "A tarefa não está mais pendente." });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/task-close": {
+          if (!api.closeTask) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const run = String(body.run || "");
+          const id = String(body.id || "");
+          if (!run || !id) return this.json(res, 400, { error: "run e id são obrigatórios." });
+          try {
+            const r = await api.closeTask(run, id, { force: body.force === true });
+            return r.closed ? this.json(res, 200, { ok: true, open: r.open }) : this.json(res, 409, { error: `Há ${r.open} tarefa(s) filha(s) em aberto; confirme para fechar mesmo assim.`, open: r.open });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
+        case "POST /orchestrator/clean-floor-summary": {
+          if (!api.cleanFloorWithSummary) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
+          const floor = String(body.floor || "");
+          if (!floor) return this.json(res, 400, { error: "floor é obrigatório." });
+          try {
+            const r = await api.cleanFloorWithSummary(floor);
+            return this.json(res, 200, { ok: true, summaryPath: String(r.summaryPath || ""), result: r });
+          } catch (e) {
+            return this.json(res, 409, { error: String(e.message || e) });
+          }
+        }
         case "POST /orchestrator/connect": {
           if (!api.connect) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
           const run = String(body.run || "");
