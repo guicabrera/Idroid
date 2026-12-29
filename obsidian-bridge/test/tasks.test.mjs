@@ -57,3 +57,23 @@ test("clean-floor-summary devolve o caminho do sumário", async () => {
 test("rotas novas dão 501 com plugin antigo", async () => {
   assert.equal((await call({}, "GET", "/orchestrator/tasks", {})).status, 501);
 });
+
+test("coordination devolve travas, atividade e arquivos; plugin antigo → vazio", async () => {
+  const api = {
+    coordination: () => ({ locks: [{ resource: "a.md", owner: "r", ownerTitle: "R", reason: "x", since: 1, expires: 2, auto: true }], activity: [{ run: "r", title: "R", doing: "editando", at: 3 }] }),
+    filesInUse: () => [{ path: "a.md", repo: "Vault", actor: { kind: "agent", run: "r", title: "R" }, op: "write", line: 4, at: 5, contested: true }],
+  };
+  const r = await call(api, "GET", "/orchestrator/coordination", {});
+  assert.equal(r.obj.locks[0].resource, "a.md");
+  assert.equal(r.obj.activity[0].doing, "editando");
+  assert.equal(r.obj.files[0].contested, true);
+  const old = await call({}, "GET", "/orchestrator/coordination", {});
+  assert.deepEqual(old.obj, { locks: [], activity: [], files: [] });
+});
+
+test("clean-floor repassa rotate", async () => {
+  const calls = [];
+  const api = { cleanFloor: async (...a) => (calls.push(a), {}) };
+  await call(api, "POST", "/orchestrator/clean-floor", { floor: "f", rotate: ["r.md"] });
+  assert.deepEqual(calls[0][1].rotate, ["r.md"]);
+});

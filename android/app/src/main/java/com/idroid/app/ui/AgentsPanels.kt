@@ -41,7 +41,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** Telas do digest, das rotinas e do repo do floor (rotas /orchestrator/digest, /routine e /floor-repo). */
-enum class AgentsPanel { Digest, Routines, Repo, Tasks }
+enum class AgentsPanel { Digest, Routines, Repo, Tasks, Files }
 
 @Serializable
 data class DigestEntry(
@@ -85,6 +85,7 @@ fun AgentsPanelHost(
                     AgentsPanel.Routines -> "Rotinas"
                     AgentsPanel.Repo -> "Repo do floor"
                     AgentsPanel.Tasks -> "Fila e tarefas"
+                    AgentsPanel.Files -> "Arquivos em uso"
                 } + if (floor.isNotEmpty()) " · $floor" else "",
                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -94,6 +95,7 @@ fun AgentsPanelHost(
             AgentsPanel.Routines -> RoutinesPane(runs, call)
             AgentsPanel.Repo -> RepoPane(floor, call)
             AgentsPanel.Tasks -> TasksPane(floor, runs, call, callLong)
+            AgentsPanel.Files -> FilesPane(call)
         }
     }
 }
@@ -262,6 +264,92 @@ private fun RepoPane(floor: String, call: suspend (String, String, String?) -> S
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !saving && path.isNotBlank(), onClick = { save(false) }) { Text("Salvar") }
                 OutlinedButton(enabled = !saving, onClick = { save(true) }) { Text("Remover") }
+            }
+        }
+    }
+}
+
+@Serializable
+data class CoordLock(val resource: String, val ownerTitle: String = "", val reason: String = "", val expires: Long = 0)
+
+@Serializable
+data class CoordActivity(val run: String, val title: String = "", val doing: String = "", val at: Long = 0)
+
+@Serializable
+data class CoordActor(val kind: String = "user", val title: String = "", val source: String = "")
+
+@Serializable
+data class CoordFile(
+    val path: String,
+    val repo: String = "",
+    val actor: CoordActor = CoordActor(),
+    val op: String = "read",
+    val line: Int? = null,
+    val contested: Boolean = false,
+)
+
+@Serializable
+data class CoordAnswer(
+    val locks: List<CoordLock> = emptyList(),
+    val activity: List<CoordActivity> = emptyList(),
+    val files: List<CoordFile> = emptyList(),
+    val error: String? = null,
+)
+
+internal fun fileOpLabel(op: String) = when (op) { "write" -> "editando"; "exec" -> "executando"; else -> "lendo" }
+
+@Composable
+private fun FilesPane(call: suspend (String, String, String?) -> String) {
+    var reload by remember { mutableIntStateOf(0) }
+    var data by remember { mutableStateOf<CoordAnswer?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(reload) {
+        data = null; error = null
+        runCatching {
+            val a = panelJson.decodeFromString(CoordAnswer.serializer(), call("GET", "/orchestrator/coordination", null))
+            a.error?.let { throw IllegalStateException(it) }
+            a
+        }.onSuccess { data = it }.onFailure { error = it.message ?: "Falha ao carregar os arquivos em uso" }
+    }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        error?.let { item { PanelError(it) { reload++ } } }
+        if (data == null && error == null) item { Text("Carregando…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        data?.let { d ->
+            item { OutlinedButton(onClick = { reload++ }) { Text("Atualizar") } }
+            if (d.files.isEmpty() && d.locks.isEmpty() && d.activity.isEmpty()) {
+                item { Text("Nenhum arquivo em uso agora.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            if (d.files.isNotEmpty()) item { Text("Arquivos em uso", style = MaterialTheme.typography.titleSmall) }
+            items(d.files, key = { it.path + "|" + it.actor.title + it.actor.source + it.op }) { f ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(f.path.substringAfterLast('/') + (f.line?.let { ":$it" } ?: ""), style = MaterialTheme.typography.titleSmall)
+                        Text(f.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val who = if (f.actor.kind == "agent") f.actor.title else if (f.actor.source == "vscode") "VS Code" else "Você (Obsidian)"
+                        Text(
+                            "${fileOpLabel(f.op)} · $who" + if (f.contested) " · disputado" else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (f.contested) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            if (d.locks.isNotEmpty()) item { Text("Travas", style = MaterialTheme.typography.titleSmall) }
+            items(d.locks, key = { "lock:" + it.resource }) { l ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(l.resource, style = MaterialTheme.typography.titleSmall)
+                        Text("${l.ownerTitle}" + if (l.reason.isNotBlank()) " · ${l.reason}" else "", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (d.activity.isNotEmpty()) item { Text("Atividade", style = MaterialTheme.typography.titleSmall) }
+            items(d.activity, key = { "act:" + it.run }) { a ->
+                Text("• ${a.title}: ${a.doing}", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

@@ -860,6 +860,8 @@ fun AgentsScreen(
                                 onClick = { moreOpen = false; panel = AgentsPanel.Digest })
                             DropdownMenuItem(text = { Text("Fila e tarefas") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
                                 onClick = { moreOpen = false; panel = AgentsPanel.Tasks })
+                            DropdownMenuItem(text = { Text("Arquivos em uso") }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
+                                onClick = { moreOpen = false; panel = AgentsPanel.Files })
                             DropdownMenuItem(text = { Text("Repo do floor") }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
                                 onClick = { moreOpen = false; panel = AgentsPanel.Repo })
                         }

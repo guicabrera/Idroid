@@ -611,7 +611,7 @@ module.exports = class IdroidBridge extends Plugin {
           const floor = String(body.floor || "");
           if (!floor) return this.json(res, 400, { error: "floor é obrigatório." });
           try {
-            const r = await api.cleanFloorWithSummary(floor);
+            const r = await api.cleanFloorWithSummary(floor, Array.isArray(body.rotate) ? { rotate: body.rotate.map(String) } : undefined);
             return this.json(res, 200, { ok: true, summaryPath: String(r.summaryPath || ""), result: r });
           } catch (e) {
             return this.json(res, 409, { error: String(e.message || e) });
@@ -755,11 +755,21 @@ module.exports = class IdroidBridge extends Plugin {
             return this.json(res, 409, { error: String(e.message || e) });
           }
         }
+        case "GET /orchestrator/coordination": {
+          // CO-13: arquivos em uso, travas e atividade; plugin antigo → listas vazias.
+          const c = api.coordination ? api.coordination() : { locks: [], activity: [] };
+          const files = api.filesInUse ? api.filesInUse() : [];
+          return this.json(res, 200, {
+            locks: (c.locks || []).map((l) => ({ resource: String(l.resource), owner: String(l.owner), ownerTitle: String(l.ownerTitle || ""), reason: String(l.reason || ""), since: Number(l.since) || 0, expires: Number(l.expires) || 0, auto: !!l.auto })),
+            activity: (c.activity || []).map((a) => ({ run: String(a.run), title: String(a.title || ""), doing: String(a.doing || ""), at: Number(a.at) || 0 })),
+            files: files.map((f) => ({ path: String(f.path), repo: String(f.repo || ""), actor: f.actor?.kind === "agent" ? { kind: "agent", run: String(f.actor.run), title: String(f.actor.title || "") } : { kind: "user", source: String(f.actor?.source || "obsidian") }, op: String(f.op), line: typeof f.line === "number" ? f.line : null, at: Number(f.at) || 0, contested: !!f.contested })),
+          });
+        }
         case "POST /orchestrator/clean-floor": {
           if (!api.cleanFloor) return this.json(res, 501, { error: "501: recarregue o Obsidian do Mac (Cmd+R)" });
           if (!body.floor) return this.json(res, 400, { error: "floor é obrigatório." });
           try {
-            return this.json(res, 200, { ok: true, result: await api.cleanFloor(String(body.floor), { newSessions: body.newSessions !== false }) });
+            return this.json(res, 200, { ok: true, result: await api.cleanFloor(String(body.floor), { newSessions: body.newSessions !== false, ...(Array.isArray(body.rotate) ? { rotate: body.rotate.map(String) } : {}) }) });
           } catch (e) {
             return this.json(res, 409, { error: String(e.message || e) });
           }
