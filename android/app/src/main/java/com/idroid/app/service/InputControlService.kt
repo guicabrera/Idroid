@@ -694,9 +694,9 @@ class InputControlService : AccessibilityService() {
         ).apply { screenBrightness = 0.01f; alpha = 0f }
         if (runCatching { windowManager.addView(view, params) }.isFailure) return
         dimmer = view
-        // Pressing power is the instinctive escape: lift the dim for good.
+        // Power button = end the mirror (no on-screen button: it would show on the Mac).
         val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(c: android.content.Context, i: Intent) { dimScreen(false) }
+            override fun onReceive(c: android.content.Context, i: Intent) { if (MirrorService.active) endMirrorFromPhone() else dimScreen(false) }
         }
         registerReceiver(receiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
         screenOffReceiver = receiver
@@ -728,9 +728,6 @@ class InputControlService : AccessibilityService() {
             val service = instance ?: return
             service.main.post {
                 service.dimScreen(true)
-                service.showStopButton(true)
-                service.main.removeCallbacks(service.buttonWatchdog)
-                service.main.postDelayed(service.buttonWatchdog, 2000)
                 service.send {
                     put("t", "mirror_ready"); put("port", port); put("key", key)
                     put("w", width); put("h", height)
