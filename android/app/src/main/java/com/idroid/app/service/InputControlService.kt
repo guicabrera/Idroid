@@ -592,8 +592,8 @@ class InputControlService : AccessibilityService() {
     // --- "Encerrar" button on the phone ----------------------------------------
     //
     // Shown for as long as the capture runs, whatever the Mac does: the way
-    // out must not depend on the link. FLAG_SECURE keeps it out of the
-    // mirrored image (it shows as a small black patch on the Mac); the dim
+    // out must not depend on the link. No FLAG_SECURE: it left a black patch
+    // over the mirrored image on the Mac, so the button is simply visible; the dim
     // is lifted the moment it is touched, then a second tap ends the mirror.
 
     private var stopButton: android.widget.TextView? = null
@@ -623,7 +623,6 @@ class InputControlService : AccessibilityService() {
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_SECURE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
